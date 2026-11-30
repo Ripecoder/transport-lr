@@ -58,7 +58,7 @@ transport-lr/
 
 - **Company setup:** name, logo, address, phone, GSTIN, LR prefix, next sequence, terms & conditions (printed on every LR)
 - **Dashboard:** stats (total, in transit, delivered, awaiting dispatch), searchable/filterable LR table, "Create New LR" button
-- **LR creation:** grouped form (receipt, consignor, consignee, shipment), draft save, finalize assigns a permanent LR number
+- **LR creation:** grouped form (receipt, consignor, consignee, shipment), draft save reserves the next LR number, finalize makes it permanent
 - **LR number generation:** `LR-<year>-<seq>` (e.g. `LR-2026-00001`), `SELECT FOR UPDATE` row lock + unique constraint prevent duplicates even under concurrency; DB is source of truth
 - **PDF generation:** professional A4 LR with branding, consignor/consignee, goods, vehicle, weights, freight, terms, signature areas; preview & download
 - **Shipment tracking:** public URL `/track/<secure-random-token>` (no sequential IDs), mobile-first progress timeline, status history, no confidential data exposed
@@ -86,8 +86,18 @@ The app creates tables and seeds demo data on startup.
 ```bash
 cd frontend
 npm install
-npm run dev   # http://localhost:5173
+npm run dev   # http://localhost:5173 (Vite dev server with /api proxy)
 ```
+
+To run the built app instead (single origin, no CORS needed):
+
+```bash
+cd frontend
+npm run build
+npm start     # http://localhost:5173, proxies /api to http://127.0.0.1:8000
+```
+
+Set `BACKEND_URL` if the API runs elsewhere.
 
 ### Demo credentials
 - Admin: `admin@transport.com` / `admin123`
@@ -114,7 +124,14 @@ source .venv/bin/activate
 python -m pytest tests/ -v
 ```
 
-Covers: LR creation, duplicate LR prevention, concurrent LR creation, PDF generation, secure tracking URL + confidential-data exclusion, status update + history preservation, unauthorized access, WhatsApp URL.
+Covers: LR creation, duplicate LR prevention, concurrent LR creation, PDF generation, secure tracking URL + confidential-data exclusion, status transitions + history preservation, unauthorized access, WhatsApp URL.
+
+Frontend typecheck:
+
+```bash
+cd frontend
+npm run typecheck
+```
 
 ## Deployment
 

@@ -97,6 +97,8 @@ export interface TrackingShipment {
   status: LRStatus;
   last_update_time: string | null;
   estimated_delivery_date: string | null;
+  company_name: string;
+  company_phone: string;
   status_history: StatusHistory[];
 }
 

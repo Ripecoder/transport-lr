@@ -1,8 +1,12 @@
 from typing import Optional, List
-from pydantic import BaseModel, Field, EmailStr, validator
+from pydantic import BaseModel, ConfigDict, Field, EmailStr, field_validator
 import datetime as dt
 
 from app.models import VALID_STATUSES, VALID_PAYMENT_TYPES
+
+
+def _blank_to_none(value):
+    return None if isinstance(value, str) and not value.strip() else value
 
 
 # --- Company ---
@@ -31,14 +35,18 @@ class CompanyUpdate(BaseModel):
     next_lr_sequence: Optional[int] = None
     terms_conditions: Optional[str] = None
 
+    @field_validator("logo_url", "gstin", mode="before")
+    @classmethod
+    def blank_to_none(cls, v):
+        return _blank_to_none(v)
+
 
 class CompanyOut(CompanyBase):
     id: int
     created_at: dt.datetime
     updated_at: dt.datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # --- User ---
@@ -66,8 +74,7 @@ class UserOut(UserBase):
     created_at: dt.datetime
     updated_at: dt.datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class UserLogin(BaseModel):
@@ -102,7 +109,17 @@ class LorryReceiptBase(BaseModel):
     remarks: Optional[str] = None
     estimated_delivery_date: Optional[dt.date] = None
 
-    @validator("payment_type")
+    @field_validator(
+        "gst_invoice_number", "consignor_gstin", "consignee_gstin", "driver_name",
+        "driver_phone", "charged_weight", "additional_charges", "remarks",
+        "estimated_delivery_date", mode="before",
+    )
+    @classmethod
+    def blank_to_none(cls, v):
+        return _blank_to_none(v)
+
+    @field_validator("payment_type")
+    @classmethod
     def validate_payment_type(cls, v):
         if v not in VALID_PAYMENT_TYPES:
             raise ValueError(f"payment_type must be one of {VALID_PAYMENT_TYPES}")
@@ -139,6 +156,22 @@ class LorryReceiptUpdate(BaseModel):
     remarks: Optional[str] = None
     estimated_delivery_date: Optional[dt.date] = None
 
+    @field_validator(
+        "gst_invoice_number", "consignor_gstin", "consignee_gstin", "driver_name",
+        "driver_phone", "charged_weight", "additional_charges", "remarks",
+        "estimated_delivery_date", mode="before",
+    )
+    @classmethod
+    def blank_to_none(cls, v):
+        return _blank_to_none(v)
+
+    @field_validator("payment_type")
+    @classmethod
+    def validate_payment_type(cls, v):
+        if v is not None and v not in VALID_PAYMENT_TYPES:
+            raise ValueError(f"payment_type must be one of {VALID_PAYMENT_TYPES}")
+        return v
+
 
 class LorryReceiptOut(LorryReceiptBase):
     id: int
@@ -152,8 +185,7 @@ class LorryReceiptOut(LorryReceiptBase):
     created_at: dt.datetime
     updated_at: dt.datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 class LorryReceiptListItem(BaseModel):
@@ -170,8 +202,7 @@ class LorryReceiptListItem(BaseModel):
     freight_amount: float
     created_at: dt.datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # --- Status ---
@@ -180,7 +211,8 @@ class StatusUpdate(BaseModel):
     location: Optional[str] = None
     remarks: Optional[str] = None
 
-    @validator("new_status")
+    @field_validator("new_status")
+    @classmethod
     def validate_status(cls, v):
         if v not in VALID_STATUSES:
             raise ValueError(f"new_status must be one of {VALID_STATUSES}")
@@ -196,8 +228,7 @@ class StatusHistoryOut(BaseModel):
     updated_by: str
     created_at: dt.datetime
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # --- Tracking (public) ---
@@ -210,10 +241,11 @@ class TrackingOut(BaseModel):
     status: str
     last_update_time: Optional[dt.datetime]
     estimated_delivery_date: Optional[dt.date]
+    company_name: str = ""
+    company_phone: str = ""
     status_history: List[StatusHistoryOut]
 
-    class Config:
-        from_attributes = True
+    model_config = ConfigDict(from_attributes=True)
 
 
 # --- WhatsApp ---

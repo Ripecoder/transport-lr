@@ -1,14 +1,10 @@
 from fastapi import APIRouter, Depends, HTTPException, status, Request, Response
-from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.orm import Session
 
 from app.api.deps import get_db
-from app import crud, models
+from app import crud
 from app.schemas import TrackingOut, StatusHistoryOut
-from app.core.config import settings
-from slowapi import Limiter
-from slowapi.util import get_remote_address
-
-limiter = Limiter(key_func=get_remote_address)
+from app.core.limiter import limiter
 
 router = APIRouter(prefix="/track", tags=["tracking"])
 
@@ -40,6 +36,8 @@ def track_shipment(
         status=lr.status,
         last_update_time=last_update,
         estimated_delivery_date=lr.estimated_delivery_date,
+        company_name=lr.company.name if lr.company else "",
+        company_phone=lr.company.phone if lr.company else "",
         status_history=[
             StatusHistoryOut(
                 id=h.id,

@@ -1,5 +1,5 @@
 import { useState, useEffect } from "react";
-import { useNavigate, Link } from "react-router-dom";
+import { Link } from "react-router-dom";
 import api from "@/services/api";
 import type { DashboardStats, LorryReceiptListItem } from "@/types";
 import { Truck, Search, Filter, Plus, Clock, CheckCircle, AlertTriangle, Loader2, Barcode } from "lucide-react";
@@ -20,43 +20,42 @@ export default function Dashboard() {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [error, setError] = useState("");
-  const navigate = useNavigate();
-
-  const fetchData = async () => {
-    try {
-      const [sRes, lRes] = await Promise.all([
-        api.get("/dashboard/stats"),
-        api.get("/dashboard/recent", { params: { limit: 10 } }),
-      ]);
-      setStats(sRes.data);
-      setLrs(lRes.data);
-    } catch (e: any) {
-      setError(e.response?.data?.detail || "Failed to load dashboard");
-    } finally {
-      setLoading(false);
-    }
-  };
+  const [total, setTotal] = useState(0);
 
   useEffect(() => {
-    fetchData();
-  }, []);
-
-  const filtered = lrs.filter((lr) => {
-    const matchSearch =
-      lr.lr_number.toLowerCase().includes(search.toLowerCase()) ||
-      lr.vehicle_number.toLowerCase().includes(search.toLowerCase()) ||
-      lr.consignor_name.toLowerCase().includes(search.toLowerCase()) ||
-      lr.consignee_name.toLowerCase().includes(search.toLowerCase());
-    const matchStatus = !statusFilter || lr.status === statusFilter;
-    return matchSearch && matchStatus;
-  });
+    let cancelled = false;
+    const fetchData = async () => {
+      setLoading(true);
+      try {
+        const [sRes, lRes] = await Promise.all([
+          api.get("/dashboard/stats"),
+          api.get("/lrs/", { params: { search: search || undefined, status: statusFilter || undefined, limit: 100 } }),
+        ]);
+        if (!cancelled) {
+          setStats(sRes.data);
+          setLrs(lRes.data.items);
+          setTotal(lRes.data.total);
+          setError("");
+        }
+      } catch (e: any) {
+        if (!cancelled) setError(e.response?.data?.detail || "Failed to load dashboard");
+      } finally {
+        if (!cancelled) setLoading(false);
+      }
+    };
+    const timer = setTimeout(fetchData, 200);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [search, statusFilter]);
 
   return (
     <div className="space-y-5">
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div>
           <h1 className="text-2xl font-bold text-slate-900">Dashboard</h1>
-          <p className="text-slate-500 text-sm">Manage your lorry receipts and track shipments.</p>
+          <p className="text-slate-500 text-sm">Manage your lorry receipts and track shipments. {total} LR{total === 1 ? "" : "s"} found.</p>
         </div>
         <Link to="/create" className="btn-primary">
           <Plus className="w-4 h-4 mr-2" /> Create New LR
@@ -95,9 +94,10 @@ export default function Dashboard() {
             <option value="Delivery Exception">Delivery Exception</option>
           </select>
         </div>
+        {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
         {loading ? (
           <div className="h-64 flex items-center justify-center"><Loader2 className="w-8 h-8 animate-spin text-accent" /></div>
-        ) : filtered.length === 0 ? (
+        ) : lrs.length === 0 ? (
           <div className="h-64 flex flex-col items-center justify-center text-slate-400">
             <Barcode className="w-10 h-10 opacity-50 mb-2" />
             <p>No LRs found</p>
@@ -118,7 +118,7 @@ export default function Dashboard() {
                 </tr>
               </thead>
               <tbody>
-                {filtered.map((lr) => (
+                {lrs.map((lr) => (
                   <tr key={lr.id} className="hover:bg-slate-50/50 transition">
                     <td className="table-cell font-medium">{lr.lr_number}</td>
                     <td className="table-cell text-slate-600">{new Date(lr.booking_date).toLocaleDateString("en-IN")}</td>

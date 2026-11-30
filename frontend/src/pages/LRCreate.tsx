@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useForm, FormProvider, useFormContext } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -27,14 +27,32 @@ const lrSchema = z.object({
   goods_description: z.string().min(3, "Goods description required"),
   packages_count: z.coerce.number().int().min(1, "At least 1 package"),
   actual_weight: z.coerce.number().min(0, "Weight must be positive"),
-  charged_weight: z.coerce.number().min(0).optional().or(z.literal("")),
+  charged_weight: z.literal("").or(z.coerce.number().min(0)).optional(),
   freight_amount: z.coerce.number().min(0, "Freight must be positive"),
-  additional_charges: z.coerce.number().min(0).optional().or(z.literal("")),
+  additional_charges: z.literal("").or(z.coerce.number().min(0)).optional(),
   remarks: z.string().optional().or(z.literal("")),
   estimated_delivery_date: z.string().optional().or(z.literal("")),
 });
 
 type FormValues = z.infer<typeof lrSchema>;
+
+const OPTIONAL_FIELDS = [
+  "gst_invoice_number", "consignor_gstin", "consignee_gstin", "driver_name", "driver_phone",
+  "charged_weight", "additional_charges", "remarks", "estimated_delivery_date",
+] as const;
+
+function toApiValues(values: FormValues) {
+  const payload: Record<string, unknown> = { ...values };
+  for (const field of OPTIONAL_FIELDS) {
+    if (payload[field] === "" || payload[field] === undefined) payload[field] = null;
+  }
+  return payload;
+}
+
+function todayLocal() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
 
 const SECTIONS = [
   { id: "receipt", label: "Receipt Details", icon: FileText },
@@ -46,15 +64,15 @@ const SECTIONS = [
 export default function LRCreate() {
   const navigate = useNavigate();
   const { id } = useParams<{ id?: string }>();
-  const [editing, setEditing] = useState(!!id);
+  const editing = !!id;
   const [loading, setLoading] = useState(false);
-  const [shouldFinalize, setShouldFinalize] = useState(false);
+  const [loadingExisting, setLoadingExisting] = useState(!!id);
   const [existing, setExisting] = useState<any>(null);
 
   const methods = useForm<FormValues>({
     resolver: zodResolver(lrSchema),
     defaultValues: {
-      booking_date: new Date().toISOString().split("T")[0],
+      booking_date: todayLocal(),
       payment_type: "To Pay",
       gst_invoice_number: "",
       consignor_gstin: "",
@@ -68,53 +86,66 @@ export default function LRCreate() {
     },
   });
 
-  const loadExisting = async () => {
+  useEffect(() => {
     if (!id) return;
-    try {
-      const res = await api.get(`/lrs/${id}`);
-      setExisting(res.data);
-      methods.reset({
-        booking_date: res.data.booking_date,
-        payment_type: res.data.payment_type,
-        gst_invoice_number: res.data.gst_invoice_number || "",
-        consignor_name: res.data.consignor_name,
-        consignor_address: res.data.consignor_address,
-        consignor_phone: res.data.consignor_phone,
-        consignor_gstin: res.data.consignor_gstin || "",
-        consignee_name: res.data.consignee_name,
-        consignee_address: res.data.consignee_address,
-        consignee_phone: res.data.consignee_phone,
-        consignee_gstin: res.data.consignee_gstin || "",
-        origin: res.data.origin,
-        destination: res.data.destination,
-        vehicle_number: res.data.vehicle_number,
-        driver_name: res.data.driver_name || "",
-        driver_phone: res.data.driver_phone || "",
-        goods_description: res.data.goods_description,
-        packages_count: res.data.packages_count,
-        actual_weight: res.data.actual_weight,
-        charged_weight: res.data.charged_weight || "",
-        freight_amount: res.data.freight_amount,
-        additional_charges: res.data.additional_charges || "",
-        remarks: res.data.remarks || "",
-        estimated_delivery_date: res.data.estimated_delivery_date || "",
+    let cancelled = false;
+    setLoadingExisting(true);
+    api.get(`/lrs/${id}`)
+      .then((res) => {
+        if (cancelled) return;
+        setExisting(res.data);
+        methods.reset({
+          booking_date: res.data.booking_date,
+          payment_type: res.data.payment_type,
+          gst_invoice_number: res.data.gst_invoice_number || "",
+          consignor_name: res.data.consignor_name,
+          consignor_address: res.data.consignor_address,
+          consignor_phone: res.data.consignor_phone,
+          consignor_gstin: res.data.consignor_gstin || "",
+          consignee_name: res.data.consignee_name,
+          consignee_address: res.data.consignee_address,
+          consignee_phone: res.data.consignee_phone,
+          consignee_gstin: res.data.consignee_gstin || "",
+          origin: res.data.origin,
+          destination: res.data.destination,
+          vehicle_number: res.data.vehicle_number,
+          driver_name: res.data.driver_name || "",
+          driver_phone: res.data.driver_phone || "",
+          goods_description: res.data.goods_description,
+          packages_count: res.data.packages_count,
+          actual_weight: res.data.actual_weight,
+          charged_weight: res.data.charged_weight || "",
+          freight_amount: res.data.freight_amount,
+          additional_charges: res.data.additional_charges || "",
+          remarks: res.data.remarks || "",
+          estimated_delivery_date: res.data.estimated_delivery_date || "",
+        });
+      })
+      .catch((e: any) => {
+        if (!cancelled) toast.error("Failed to load LR: " + (e.response?.data?.detail || ""));
+      })
+      .finally(() => {
+        if (!cancelled) setLoadingExisting(false);
       });
-    } catch (e: any) {
-      toast.error("Failed to load LR: " + (e.response?.data?.detail || ""));
-    }
-  };
+    return () => { cancelled = true; };
+  }, [id]);
 
-  const onSubmit = async (values: FormValues) => {
+  const onSubmit = async (values: FormValues, finalize: boolean = false) => {
+    if (editing && !existing) {
+      toast.error("LR is still loading. Please try again.");
+      return;
+    }
     setLoading(true);
     try {
+      const body = toApiValues(values);
       let res;
       if (editing && existing) {
-        res = await api.put(`/lrs/${existing.id}`, values);
+        res = await api.put(`/lrs/${existing.id}`, body);
       } else {
-        res = await api.post("/lrs", values);
+        res = await api.post("/lrs", body);
       }
       const lr = res.data;
-      if (shouldFinalize) {
+      if (finalize) {
         await api.post(`/lrs/${lr.id}/finalize`);
         toast.success("LR finalized: " + lr.lr_number);
         navigate(`/lrs/${lr.id}`);
@@ -126,7 +157,6 @@ export default function LRCreate() {
       toast.error(e.response?.data?.detail || "Save failed");
     } finally {
       setLoading(false);
-      setShouldFinalize(false);
     }
   };
 
@@ -140,7 +170,7 @@ export default function LRCreate() {
       </div>
       <p className="text-sm text-slate-500">Fill in the details. Save as draft, or finalize to generate the PDF and customer tracking link.</p>
 
-      <form onSubmit={methods.handleSubmit(onSubmit)} className="space-y-6">
+      <form id="lr-form" onSubmit={methods.handleSubmit((values) => onSubmit(values, true))} className="space-y-6">
         <FormProvider {...methods}>
           {SECTIONS.map((section) => (
             <section key={section.id} className="card">
@@ -159,27 +189,21 @@ export default function LRCreate() {
 
       <div className="card bg-slate-50 border-slate-200 p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <p className="text-sm text-slate-600">
-          Drafts are saved but not finalized. Finalizing assigns a permanent LR number, generates the PDF, and creates a customer tracking link.
+          Saving a draft reserves the next LR number. Finalizing makes it permanent, enables PDF generation, and creates the customer tracking link.
         </p>
         <div className="flex gap-2">
           <button
             type="button"
-            onClick={() => {
-              setShouldFinalize(false);
-              methods.handleSubmit(onSubmit)({} as any);
-            }}
-            disabled={loading}
+            onClick={() => methods.handleSubmit((values) => onSubmit(values, false))()}
+            disabled={loading || loadingExisting}
             className="btn-secondary disabled:opacity-60 disabled:pointer-events-none"
           >
             <Save className="w-4 h-4 mr-2" /> Save Draft
           </button>
           <button
-            type="button"
-            onClick={() => {
-              setShouldFinalize(true);
-              methods.handleSubmit(onSubmit)({} as any);
-            }}
-            disabled={loading}
+            type="submit"
+            form="lr-form"
+            disabled={loading || loadingExisting}
             className="btn-primary disabled:opacity-60 disabled:pointer-events-none"
           >
             <Send className="w-4 h-4 mr-2" /> Finalize & Generate LR
@@ -202,7 +226,7 @@ function ReceiptFields() {
       <Field label="GST Invoice Number (optional)" name="gst_invoice_number" />
       <div className="md:col-span-2">
         <div className="flex items-center gap-2 text-xs text-slate-500 mb-2">
-          <RotateCcw className="w-3 h-3" /> LR number is auto-generated on finalize.
+          <RotateCcw className="w-3 h-3" /> The next LR number is reserved when you save.
         </div>
       </div>
     </div>
@@ -244,7 +268,7 @@ function Field({ label, name, type = "text", as = "input", rows, required, place
   const Comp = as as React.ElementType;
   return (
     <div className="space-y-1">
-      <label className="label">{label}{required ? " <span className='text-red-500'>*</span>" : ""}</label>
+      <label className="label">{label}{required && <span className="text-red-500"> *</span>}</label>
       <Comp
         {...(register as any)(name)}
         type={type}

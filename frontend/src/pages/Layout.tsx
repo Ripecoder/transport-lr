@@ -1,16 +1,13 @@
-import { Outlet, useNavigate } from "react-router-dom";
+import { NavLink, Outlet } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
-import { LayoutDashboard, Truck, FileText, Barcode, Settings as SettingsIcon, LogOut, Users } from "lucide-react";
+import { LayoutDashboard, Truck, FileText, Settings as SettingsIcon, LogOut } from "lucide-react";
 
 export default function Layout() {
   const { user, logout } = useAuth();
-  const navigate = useNavigate();
 
   const nav = [
     { name: "Dashboard", href: "/", icon: LayoutDashboard },
     { name: "Create LR", href: "/create", icon: FileText },
-    { name: "All LRs", href: "/", icon: Barcode },
-    { name: "Users", href: "/users", icon: Users },
     { name: "Company Settings", href: "/settings", icon: SettingsIcon },
   ];
 
@@ -25,18 +22,18 @@ export default function Layout() {
         </div>
         <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto">
           {nav.map((item) => (
-            <a
+            <NavLink
               key={item.name}
-              href={item.href}
-              onClick={(e) => {
-                if (item.href === "/lrs") e.preventDefault(); // handled below
-                navigate(item.href);
-              }}
-              className="flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition hover:bg-slate-800"
+              to={item.href}
+              end={item.href === "/"}
+              className={({ isActive }) =>
+                "flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition " +
+                (isActive ? "bg-slate-800 text-white" : "hover:bg-slate-800")
+              }
             >
               <item.icon className="w-4 h-4" />
               {item.name}
-            </a>
+            </NavLink>
           ))}
         </nav>
         <div className="p-4 border-t border-slate-800">

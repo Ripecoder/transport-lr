@@ -1,5 +1,5 @@
 /// <reference types="vite/client" />
-import axios, { AxiosError, InternalAxiosRequestConfig } from "axios";
+import axios, { AxiosError } from "axios";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "/api";
 
@@ -11,22 +11,13 @@ const api = axios.create({
   },
 });
 
-api.interceptors.request.use((config: InternalAxiosRequestConfig) => {
-  const token = typeof document !== "undefined" ? document.cookie.match(/(?:^|; )access_token=([^;]*)/) : null;
-  if (token && config.headers) {
-    config.headers.Authorization = `Bearer ${token[1]}`;
-  }
-  return config;
-});
-
 api.interceptors.response.use(
   (res) => res,
   (error: AxiosError<{ detail?: string }>) => {
-    if (error.response?.status === 401) {
-      if (typeof window !== "undefined") {
-        document.cookie = "access_token=; path=/; max-age=0";
-        window.location.href = "/login";
-      }
+    const url = error.config?.url || "";
+    const isPublicRequest = url.startsWith("/track/") || url.startsWith("/auth/login") || url === "/auth/me";
+    if (error.response?.status === 401 && !isPublicRequest && typeof window !== "undefined") {
+      window.location.assign("/login");
     }
     return Promise.reject(error);
   },

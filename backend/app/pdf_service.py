@@ -18,6 +18,7 @@ from reportlab.platypus import (
     Image,
 )
 
+from app.core.config import settings
 from app.models import Company, LorryReceipt
 
 INDIAN_CURRENCY = "₹"

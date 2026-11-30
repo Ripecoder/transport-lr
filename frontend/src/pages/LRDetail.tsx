@@ -5,7 +5,13 @@ import type { LorryReceipt, StatusHistory } from "@/types";
 import { Truck, Printer, Loader2, RefreshCw, MapPin, Phone, Clock, Send } from "lucide-react";
 import { toast } from "sonner";
 
-const STATUS_ORDER: string[] = ["Booked", "Dispatched", "In Transit", "Out for Delivery", "Delivered", "Delivery Exception"];
+const PROGRESS_STATUSES = ["Booked", "Dispatched", "In Transit", "Out for Delivery", "Delivered"];
+
+function allowedNextStatuses(status: string): string[] {
+  if (status === "Delivered") return [];
+  if (status === "Delivery Exception") return ["In Transit", "Out for Delivery", "Delivered"];
+  return PROGRESS_STATUSES.slice(PROGRESS_STATUSES.indexOf(status) + 1).concat("Delivery Exception");
+}
 
 export default function LRDetail() {
   const { id } = useParams<{ id: string }>();
@@ -174,8 +180,8 @@ export default function LRDetail() {
               className="input"
               disabled={updating}
             >
-              <option value="">New status</option>
-              {STATUS_ORDER.map((s) => (
+                <option value="">New status</option>
+                {allowedNextStatuses(lr.status).map((s) => (
                 <option key={s} value={s}>{s}</option>
               ))}
             </select>

@@ -51,6 +51,12 @@ export default function Tracking() {
         {/* Progress timeline */}
         <div className="mb-6">
           <h2 className="text-sm font-semibold text-slate-700 mb-4">Shipment Progress</h2>
+          {shipment.status === "Delivery Exception" && (
+            <div className="mb-4 flex items-start gap-2 rounded-lg border border-red-200 bg-red-50 p-3 text-sm text-red-700">
+              <AlertCircle className="w-4 h-4 mt-0.5 shrink-0" />
+              <span>Delivery exception reported. Contact the transport office for details.</span>
+            </div>
+          )}
           <div className="relative">
             <div className="absolute left-3 top-3 bottom-3 w-0.5 bg-slate-200" />
             {STATUS_ORDER.map((status, i) => {
@@ -140,9 +146,13 @@ export default function Tracking() {
         <div className="bg-white border border-slate-200 rounded-xl p-5 text-center">
           <h3 className="text-sm font-semibold text-slate-800 mb-2">Need help?</h3>
           <p className="text-xs text-slate-500 mb-3">Contact the transport office for any queries about this consignment.</p>
-          <button className="btn-primary w-full">
-            <Phone className="w-4 h-4 mr-2" /> Contact Transport Company
-          </button>
+          {shipment.company_phone ? (
+            <a href={`tel:${shipment.company_phone.replace(/[^+\d]/g, "")}`} className="btn-primary w-full inline-flex justify-center">
+              <Phone className="w-4 h-4 mr-2" /> Call {shipment.company_name || "Transport Company"}
+            </a>
+          ) : (
+            <p className="text-sm text-slate-500">No contact number available.</p>
+          )}
           <p className="text-xs text-slate-400 mt-4">This page does not require an account. Share this link with the customer.</p>
         </div>
       </div>

@@ -20,6 +20,14 @@ from app.core.config import settings
 router = APIRouter(prefix="/lrs", tags=["lorry-receipts"])
 
 
+def _whatsapp_number(phone: Optional[str]) -> str:
+    digits = "".join(ch for ch in (phone or "") if ch.isdigit())
+    if len(digits) == 10:
+        digits = "91" + digits
+    return digits
+
+
+@router.post("", response_model=LorryReceiptOut, status_code=status.HTTP_201_CREATED, include_in_schema=False)
 @router.post("/", response_model=LorryReceiptOut, status_code=status.HTTP_201_CREATED)
 def create_lr(
     lr_in: LorryReceiptCreate,
@@ -27,7 +35,7 @@ def create_lr(
     db: Session = Depends(deps.get_db),
     current_user: models.User = Depends(deps.get_current_user),
 ):
-    company = crud.get_company(db)
+    company = db.query(models.Company).filter(models.Company.id == current_user.company_id).first()
     if not company:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Company not configured")
     try:
@@ -41,6 +49,7 @@ def create_lr(
     return lr
 
 
+@router.get("", response_model=dict, include_in_schema=False)
 @router.get("/", response_model=dict)
 def list_lrs(
     search: Optional[str] = None,
@@ -50,7 +59,7 @@ def list_lrs(
     db: Session = Depends(deps.get_db),
     current_user: models.User = Depends(deps.get_current_user),
 ):
-    items, total = crud.list_lrs(db, search=search, status=status, skip=skip, limit=limit)
+    items, total = crud.list_lrs(db, search=search, status=status, skip=skip, limit=limit, company_id=current_user.company_id)
     return {
         "items": [LorryReceiptListItem.model_validate(i) for i in items],
         "total": total,
@@ -65,7 +74,7 @@ def get_lr(
     db: Session = Depends(deps.get_db),
     current_user: models.User = Depends(deps.get_current_user),
 ):
-    lr = crud.get_lr(db, lr_id)
+    lr = crud.get_lr(db, lr_id, company_id=current_user.company_id)
     if not lr:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="LR not found")
     return lr
@@ -79,7 +88,7 @@ def update_lr(
     db: Session = Depends(deps.get_db),
     current_user: models.User = Depends(deps.get_current_user),
 ):
-    lr = crud.get_lr(db, lr_id)
+    lr = crud.get_lr(db, lr_id, company_id=current_user.company_id)
     if not lr:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="LR not found")
     if not lr.is_draft:
@@ -99,7 +108,7 @@ def delete_lr(
     db: Session = Depends(deps.get_db),
     current_user: models.User = Depends(deps.get_current_user),
 ):
-    lr = crud.get_lr(db, lr_id)
+    lr = crud.get_lr(db, lr_id, company_id=current_user.company_id)
     if not lr:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="LR not found")
     if not lr.is_draft:
@@ -119,7 +128,7 @@ def finalize_lr(
     db: Session = Depends(deps.get_db),
     current_user: models.User = Depends(deps.get_current_user),
 ):
-    lr = crud.get_lr(db, lr_id)
+    lr = crud.get_lr(db, lr_id, company_id=current_user.company_id)
     if not lr:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="LR not found")
     lr = crud.finalize_lr(db, lr, current_user)
@@ -138,12 +147,16 @@ def update_lr_status(
     db: Session = Depends(deps.get_db),
     current_user: models.User = Depends(deps.get_current_user),
 ):
-    lr = crud.get_lr(db, lr_id)
+    lr = crud.get_lr(db, lr_id, company_id=current_user.company_id)
     if not lr:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="LR not found")
     if lr.is_draft:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot update status of a draft LR")
-    lr, history = crud.update_status(db, lr, status_in, current_user)
+    previous_status = lr.status
+    try:
+        lr, history = crud.update_status(db, lr, status_in, current_user)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
     from app.crud import add_audit_log
 
     add_audit_log(
@@ -151,7 +164,7 @@ def update_lr_status(
         "update_status",
         "lorry_receipt",
         str(lr.id),
-        f"{lr.lr_number}: {lr.status} -> {status_in.new_status}",
+        f"{lr.lr_number}: {previous_status} -> {status_in.new_status}",
         current_user,
         request.client.host if request.client else None,
     )
@@ -165,7 +178,7 @@ def get_lr_history(
     db: Session = Depends(deps.get_db),
     current_user: models.User = Depends(deps.get_current_user),
 ):
-    lr = crud.get_lr(db, lr_id)
+    lr = crud.get_lr(db, lr_id, company_id=current_user.company_id)
     if not lr:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="LR not found")
     history = crud.get_status_history(db, lr_id)
@@ -189,10 +202,10 @@ def download_lr_pdf(
     db: Session = Depends(deps.get_db),
     current_user: models.User = Depends(deps.get_current_user),
 ):
-    lr = crud.get_lr(db, lr_id)
+    lr = crud.get_lr(db, lr_id, company_id=current_user.company_id)
     if not lr:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="LR not found")
-    company = crud.get_company(db)
+    company = lr.company or crud.get_company(db)
     if not company:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Company not configured")
     pdf_bytes = generate_lr_pdf(lr, company)
@@ -209,10 +222,9 @@ def get_lr_whatsapp(
     db: Session = Depends(deps.get_db),
     current_user: models.User = Depends(deps.get_current_user),
 ):
-    lr = crud.get_lr(db, lr_id)
+    lr = crud.get_lr(db, lr_id, company_id=current_user.company_id)
     if not lr:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="LR not found")
-    company = crud.get_company(db)
     tracking_url = f"{settings.FRONTEND_URL}/track/{lr.tracking_token}" if lr.tracking_token else ""
     message = (
         f"Your consignment has been booked. LR No: {lr.lr_number}. "
@@ -223,9 +235,12 @@ def get_lr_whatsapp(
     # WhatsApp click-to-chat: https://wa.me/<phone>?text=<urlencoded>
     import urllib.parse
 
-    wa_url = f"https://wa.me/{lr.consignee_phone}?text={urllib.parse.quote(message)}"
+    phone = _whatsapp_number(lr.consignee_phone)
+    if not phone:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Consignee phone number is missing")
+    wa_url = f"https://wa.me/{phone}?text={urllib.parse.quote(message)}"
     return {
-        "phone": lr.consignee_phone,
+        "phone": phone,
         "message": message,
         "whatsapp_url": wa_url,
         "note": "Manual send via WhatsApp click-to-chat. Not an automated notification.",

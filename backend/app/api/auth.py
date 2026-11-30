@@ -4,6 +4,7 @@ from sqlalchemy.orm import Session
 
 from app.api import deps
 from app.core.config import settings
+from app.core.limiter import limiter
 from app.crud import (
     get_user_by_email,
     authenticate_user,
@@ -23,7 +24,7 @@ def _set_auth_cookie(response: Response, token: str) -> None:
         key="access_token",
         value=token,
         httponly=True,
-        secure=False,  # set True behind HTTPS
+        secure=settings.COOKIE_SECURE,
         samesite="lax",
         max_age=settings.ACCESS_TOKEN_EXPIRE_MINUTES * 60,
         path="/",
@@ -31,6 +32,7 @@ def _set_auth_cookie(response: Response, token: str) -> None:
 
 
 @router.post("/login")
+@limiter.limit("10/minute")
 def login(response: Response, login: UserLogin, request: Request, db: Session = Depends(deps.get_db)):
     user = authenticate_user(db, login.email, login.password)
     if not user:
@@ -56,11 +58,19 @@ def me(current_user: User = Depends(deps.get_current_user)):
 
 
 @router.post("/register", response_model=UserOut)
-def register(user_in: UserCreate, db: Session = Depends(deps.get_db)):
+def register(
+    user_in: UserCreate,
+    db: Session = Depends(deps.get_db),
+    current_user: User = Depends(deps.get_current_user),
+):
+    if current_user.role != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admin access required")
     company = get_company(db)
     if not company:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Company not configured. Setup company first.")
     if get_user_by_email(db, user_in.email):
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Email already registered")
+    if user_in.role not in ("admin", "employee"):
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Role must be admin or employee")
     user = create_user(db, user_in, company.id)
     return user

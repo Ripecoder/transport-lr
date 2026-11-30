@@ -11,6 +11,34 @@ from app.core.config import settings
 from app.auth import get_password_hash
 
 
+def _utcnow() -> dt.datetime:
+    return dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+
+
+def validate_status_change(current: str, new: str) -> None:
+    """Allow forward progress (including fast-forward) but never silent regression.
+
+    A delivery exception can be recorded from any in-flight status. Once an LR is
+    delivered it is terminal, so moving it back into the pipeline is rejected.
+    """
+    if current == new:
+        return
+    order = ["Booked", "Dispatched", "In Transit", "Out for Delivery", "Delivered"]
+    valid = set(order) | {"Delivery Exception"}
+    if current not in valid or new not in valid:
+        raise ValueError(f"Unknown status: {new}")
+    if current == "Delivered":
+        raise ValueError("Cannot change status of a delivered LR")
+    if new == "Delivery Exception":
+        return
+    if current == "Delivery Exception":
+        if new not in {"In Transit", "Out for Delivery", "Delivered"}:
+            raise ValueError(f"Cannot change status from {current} to {new}")
+        return
+    if order.index(new) <= order.index(current):
+        raise ValueError(f"Cannot change status from {current} to {new}")
+
+
 def get_company(db: Session) -> Optional[models.Company]:
     return db.query(models.Company).first()
 
@@ -30,7 +58,7 @@ def update_company(db: Session, company_in: schemas.CompanyUpdate) -> models.Com
     data = company_in.model_dump(exclude_unset=True)
     for key, value in data.items():
         setattr(company, key, value)
-    company.updated_at = dt.datetime.utcnow()
+    company.updated_at = _utcnow()
     db.add(company)
     db.commit()
     db.refresh(company)
@@ -114,8 +142,8 @@ def create_lr(db: Session, lr_in: schemas.LorryReceiptCreate, company: models.Co
         company_id=company.id,
         created_by_id=created_by.id,
         is_draft=not finalize,
-        status="Booked" if finalize else "Booked",
-        finalized_at=dt.datetime.utcnow() if finalize else None,
+        status="Booked",
+        finalized_at=_utcnow() if finalize else None,
         tracking_token=None if not finalize else secrets.token_urlsafe(settings.TRACKING_TOKEN_BYTES),
         **data,
     )
@@ -130,13 +158,15 @@ def create_lr(db: Session, lr_in: schemas.LorryReceiptCreate, company: models.Co
     return lr
 
 
-def get_lr(db: Session, lr_id: int) -> Optional[models.LorryReceipt]:
-    return (
+def get_lr(db: Session, lr_id: int, company_id: Optional[int] = None) -> Optional[models.LorryReceipt]:
+    query = (
         db.query(models.LorryReceipt)
         .options(joinedload(models.LorryReceipt.created_by), joinedload(models.LorryReceipt.status_histories).joinedload(models.ShipmentStatusHistory.updated_by))
         .filter(models.LorryReceipt.id == lr_id)
-        .first()
     )
+    if company_id is not None:
+        query = query.filter(models.LorryReceipt.company_id == company_id)
+    return query.first()
 
 
 def get_lr_by_number(db: Session, lr_number: str) -> Optional[models.LorryReceipt]:
@@ -144,7 +174,12 @@ def get_lr_by_number(db: Session, lr_number: str) -> Optional[models.LorryReceip
 
 
 def get_lr_by_token(db: Session, token: str) -> Optional[models.LorryReceipt]:
-    return db.query(models.LorryReceipt).filter(models.LorryReceipt.tracking_token == token).first()
+    return (
+        db.query(models.LorryReceipt)
+        .options(joinedload(models.LorryReceipt.company))
+        .filter(models.LorryReceipt.tracking_token == token)
+        .first()
+    )
 
 
 def list_lrs(
@@ -153,8 +188,11 @@ def list_lrs(
     status: Optional[str] = None,
     skip: int = 0,
     limit: int = 50,
+    company_id: Optional[int] = None,
 ) -> Tuple[List[models.LorryReceipt], int]:
     query = db.query(models.LorryReceipt).options(joinedload(models.LorryReceipt.created_by))
+    if company_id is not None:
+        query = query.filter(models.LorryReceipt.company_id == company_id)
     if search:
         like = f"%{search}%"
         query = query.filter(
@@ -176,7 +214,7 @@ def update_lr(db: Session, lr: models.LorryReceipt, lr_in: schemas.LorryReceiptU
     data = lr_in.model_dump(exclude_unset=True)
     for key, value in data.items():
         setattr(lr, key, value)
-    lr.updated_at = dt.datetime.utcnow()
+    lr.updated_at = _utcnow()
     db.add(lr)
     db.commit()
     db.refresh(lr)
@@ -189,9 +227,9 @@ def finalize_lr(db: Session, lr: models.LorryReceipt, current_user: models.User)
     if lr.tracking_token is None:
         lr.tracking_token = secrets.token_urlsafe(settings.TRACKING_TOKEN_BYTES)
     lr.is_draft = False
-    lr.finalized_at = dt.datetime.utcnow()
+    lr.finalized_at = _utcnow()
     lr.status = "Booked"
-    lr.updated_at = dt.datetime.utcnow()
+    lr.updated_at = _utcnow()
     db.add(lr)
     _add_status_history(db, lr, None, "Booked", current_user)
     db.commit()
@@ -222,14 +260,10 @@ def _add_status_history(db: Session, lr: models.LorryReceipt, previous_status: O
 def update_status(db: Session, lr: models.LorryReceipt, status_in: schemas.StatusUpdate, current_user: models.User) -> Tuple[models.LorryReceipt, models.ShipmentStatusHistory]:
     previous_status = lr.status
     new_status = status_in.new_status
-
-    # Transition validation: prevent silent regression from delivered
-    if previous_status == "Delivered" and new_status != "Delivered":
-        # Allow correction but require it be explicitly a different status; still record audit
-        pass
+    validate_status_change(previous_status, new_status)
 
     lr.status = new_status
-    lr.updated_at = dt.datetime.utcnow()
+    lr.updated_at = _utcnow()
     if new_status == "Delivered" and lr.estimated_delivery_date is None:
         lr.estimated_delivery_date = dt.date.today()
     db.add(lr)
@@ -324,7 +358,7 @@ def seed_demo_data(db: Session) -> None:
             "is_draft": False,
             "status": "In Transit",
             "tracking_token": secrets.token_urlsafe(settings.TRACKING_TOKEN_BYTES),
-            "finalized_at": dt.datetime.utcnow(),
+            "finalized_at": _utcnow(),
             "company_id": company.id,
             "created_by_id": employee.id,
         },
@@ -353,7 +387,7 @@ def seed_demo_data(db: Session) -> None:
             "is_draft": False,
             "status": "Delivered",
             "tracking_token": secrets.token_urlsafe(settings.TRACKING_TOKEN_BYTES),
-            "finalized_at": dt.datetime.utcnow(),
+            "finalized_at": _utcnow(),
             "company_id": company.id,
             "created_by_id": employee.id,
         },
@@ -382,7 +416,7 @@ def seed_demo_data(db: Session) -> None:
             "is_draft": False,
             "status": "Booked",
             "tracking_token": secrets.token_urlsafe(settings.TRACKING_TOKEN_BYTES),
-            "finalized_at": dt.datetime.utcnow(),
+            "finalized_at": _utcnow(),
             "company_id": company.id,
             "created_by_id": employee.id,
         },

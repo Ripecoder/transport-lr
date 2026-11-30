@@ -13,6 +13,8 @@ from app.core.config import settings
 
 SQLITE_URL = "sqlite:///:memory:"
 
+LR_YEAR = dt.date.today().year
+
 
 @pytest.fixture(scope="function")
 def db_engine():
@@ -117,7 +119,7 @@ def test_create_lr_success(client, db_session):
     resp = client.post("/api/lrs/", json=base_lr_payload())
     assert resp.status_code == 201, resp.text
     data = resp.json()
-    assert data["lr_number"] == "LR-2026-00001"
+    assert data["lr_number"] == f"LR-{LR_YEAR}-00001"
     assert data["is_draft"] is True
     assert data["tracking_token"] is None
 
@@ -128,6 +130,31 @@ def test_create_lr_success(client, db_session):
     assert data["is_draft"] is False
     assert data["tracking_token"] is not None
     assert len(data["tracking_token"]) > 20
+
+
+def test_create_lr_accepts_blank_optional_fields(client, db_session):
+    company = make_company(db_session)
+    user = make_user(db_session, company)
+    set_current_user(client, user)
+    db_session.commit()
+
+    payload = base_lr_payload()
+    payload.update({
+        "gst_invoice_number": "",
+        "consignor_gstin": "",
+        "consignee_gstin": "",
+        "driver_name": "",
+        "driver_phone": "",
+        "charged_weight": "",
+        "additional_charges": "",
+        "remarks": "",
+        "estimated_delivery_date": "",
+    })
+    resp = client.post("/api/lrs/", json=payload)
+    assert resp.status_code == 201, resp.text
+    data = resp.json()
+    assert data["charged_weight"] is None
+    assert data["estimated_delivery_date"] is None
 
 
 def test_prevent_duplicate_lr_number(client, db_session):
@@ -141,12 +168,12 @@ def test_prevent_duplicate_lr_number(client, db_session):
     payload["booking_date"] = dt.date.today()
     existing = models.LorryReceipt(
         **payload,
-        lr_number="LR-2026-00001",
+        lr_number=f"LR-{LR_YEAR}-00001",
         company_id=company.id,
         created_by_id=user.id,
         is_draft=False,
         status="Booked",
-        finalized_at=dt.datetime.utcnow(),
+        finalized_at=dt.datetime.now(dt.timezone.utc).replace(tzinfo=None),
     )
     db_session.add(existing)
     db_session.commit()
@@ -155,12 +182,12 @@ def test_prevent_duplicate_lr_number(client, db_session):
     resp = client.post("/api/lrs/", json=base_lr_payload())
     assert resp.status_code == 201, resp.text
     data = resp.json()
-    assert data["lr_number"] == "LR-2026-00002"
+    assert data["lr_number"] == f"LR-{LR_YEAR}-00002"
 
     # Creating again must advance to 00003 (never reuse).
     resp = client.post("/api/lrs/", json=base_lr_payload())
     assert resp.status_code == 201, resp.text
-    assert resp.json()["lr_number"] == "LR-2026-00003"
+    assert resp.json()["lr_number"] == f"LR-{LR_YEAR}-00003"
 
 
 def test_concurrent_lr_creation(client, db_session):
@@ -211,7 +238,7 @@ def test_tracking_url_secure_and_public(client, db_session):
     lr_id = resp.json()["id"]
     client.post(f"/api/lrs/{lr_id}/finalize")
 
-    lr = db_session.query(models.LorryReceipt).get(lr_id)
+    lr = db_session.get(models.LorryReceipt, lr_id)
     token = lr.tracking_token
     assert token is not None
     # token is not the raw sequential id and is cryptographically random (long)
@@ -222,7 +249,7 @@ def test_tracking_url_secure_and_public(client, db_session):
     resp = client.get(f"/api/track/{token}")
     assert resp.status_code == 200, resp.text
     data = resp.json()
-    assert data["lr_number"] == "LR-2026-00001"
+    assert data["lr_number"] == f"LR-{LR_YEAR}-00001"
 
     # confidential fields not exposed
     for field in ["consignor_name", "consignor_address", "consignor_phone",
@@ -287,5 +314,109 @@ def test_whatsapp_url(client, db_session):
     data = resp.json()
     assert "whatsapp_url" in data
     assert data["whatsapp_url"].startswith("https://wa.me/")
-    assert "LR-2026-00001" in data["message"]
+    assert f"LR-{LR_YEAR}-00001" in data["message"]
     assert data["note"] == "Manual send via WhatsApp click-to-chat. Not an automated notification."
+    assert data["phone"] == "919000000002"
+    assert data["whatsapp_url"].startswith("https://wa.me/919000000002?")
+
+
+def test_create_without_trailing_slash_does_not_redirect(client, db_session):
+    company = make_company(db_session)
+    user = make_user(db_session, company)
+    set_current_user(client, user)
+    db_session.commit()
+
+    resp = client.post("/api/lrs", json=base_lr_payload(), follow_redirects=False)
+    assert resp.status_code == 201, resp.text
+
+
+def test_status_transitions_block_regression(client, db_session):
+    company = make_company(db_session)
+    user = make_user(db_session, company)
+    set_current_user(client, user)
+    db_session.commit()
+
+    lr_id = client.post("/api/lrs/", json=base_lr_payload()).json()["id"]
+    client.post(f"/api/lrs/{lr_id}/finalize")
+
+    assert client.post(f"/api/lrs/{lr_id}/status", json={"new_status": "In Transit"}).status_code == 200
+    blocked = client.post(f"/api/lrs/{lr_id}/status", json={"new_status": "Booked"})
+    assert blocked.status_code == 400
+    assert "Cannot change status" in blocked.json()["detail"]
+
+
+def test_pdf_with_empty_company_terms(client, db_session):
+    company = make_company(db_session)
+    company.terms_conditions = ""
+    user = make_user(db_session, company)
+    set_current_user(client, user)
+    db_session.commit()
+
+    lr_id = client.post("/api/lrs/", json=base_lr_payload()).json()["id"]
+    client.post(f"/api/lrs/{lr_id}/finalize")
+    resp = client.get(f"/api/lrs/{lr_id}/pdf")
+    assert resp.status_code == 200, resp.text
+    assert resp.content.startswith(b"%PDF")
+
+
+def test_register_requires_admin(client, db_session):
+    company = make_company(db_session)
+    db_session.commit()
+
+    payload = {
+        "email": "new@test.com",
+        "full_name": "New User",
+        "password": "secret123",
+        "role": "admin",
+    }
+    assert client.post("/api/auth/register", json=payload).status_code == 401
+
+
+def test_payment_type_update_is_validated(client, db_session):
+    company = make_company(db_session)
+    user = make_user(db_session, company)
+    set_current_user(client, user)
+    db_session.commit()
+
+    lr_id = client.post("/api/lrs/", json=base_lr_payload()).json()["id"]
+    resp = client.put(f"/api/lrs/{lr_id}", json={"payment_type": "BOGUS"})
+    assert resp.status_code == 422
+    assert client.get(f"/api/lrs/{lr_id}").json()["payment_type"] == "To Pay"
+
+
+def test_delivery_exception_cannot_regress(client, db_session):
+    company = make_company(db_session)
+    user = make_user(db_session, company)
+    set_current_user(client, user)
+    db_session.commit()
+
+    lr_id = client.post("/api/lrs/", json=base_lr_payload()).json()["id"]
+    client.post(f"/api/lrs/{lr_id}/finalize")
+    client.post(f"/api/lrs/{lr_id}/status", json={"new_status": "Delivery Exception"})
+    resp = client.post(f"/api/lrs/{lr_id}/status", json={"new_status": "Booked"})
+    assert resp.status_code == 400
+    assert "Cannot change status" in resp.json()["detail"]
+
+
+def test_status_audit_log_records_real_transition(client, db_session):
+    company = make_company(db_session)
+    user = make_user(db_session, company)
+    set_current_user(client, user)
+    db_session.commit()
+
+    lr_id = client.post("/api/lrs/", json=base_lr_payload()).json()["id"]
+    client.post(f"/api/lrs/{lr_id}/finalize")
+    client.post(f"/api/lrs/{lr_id}/status", json={"new_status": "In Transit"})
+    audit = db_session.query(models.AuditLog).filter(models.AuditLog.action == "update_status").first()
+    assert audit is not None
+    assert "Booked -> In Transit" in audit.details
+
+
+def test_company_update_requires_admin(client, db_session):
+    company = make_company(db_session)
+    user = make_user(db_session, company, role="employee")
+    set_current_user(client, user)
+    db_session.commit()
+
+    resp = client.put("/api/company/", json={"name": "Hacked"})
+    assert resp.status_code == 403

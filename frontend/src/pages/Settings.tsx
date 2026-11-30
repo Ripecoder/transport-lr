@@ -81,7 +81,7 @@ export default function Settings() {
 function Field({ label, name, type = "text", rows, required, form, onChange }: any) {
   return (
     <div className="space-y-1">
-      <label className="label">{label}{required ? " <span className='text-red-500'>*</span>" : ""}</label>
+      <label className="label">{label}{required && <span className="text-red-500"> *</span>}</label>
       {type === "textarea" ? (
         <textarea
           name={name}
