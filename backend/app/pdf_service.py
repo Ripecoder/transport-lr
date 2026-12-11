@@ -128,6 +128,8 @@ def generate_lr_pdf(lr: LorryReceipt, company: Company) -> bytes:
          Paragraph("Booking Date", field_label), Paragraph(_indian_date(lr.booking_date), field_value)],
         [Paragraph("Payment Type", field_label), Paragraph(lr.payment_type, field_value),
          Paragraph("GST Invoice No.", field_label), Paragraph(lr.gst_invoice_number or "—", field_value)],
+        [Paragraph("E-Way Bill No.", field_label), Paragraph(lr.eway_bill_number or "—", field_value),
+         Paragraph("GST Paid By", field_label), Paragraph(lr.gst_paid_by or "—", field_value)],
     ]
     meta_table = Table(meta_data, colWidths=[30 * mm, 55 * mm, 30 * mm, 53 * mm])
     meta_table.setStyle(
@@ -153,7 +155,7 @@ def generate_lr_pdf(lr: LorryReceipt, company: Company) -> bytes:
             section(label),
             Paragraph(f"<b>{name}</b>", field_value),
             Paragraph(address, field_value),
-            Paragraph(f"Ph: {phone}", field_value),
+            Paragraph(f"Ph: {phone or '—'}", field_value),
             Paragraph(f"GSTIN: {gstin or '—'}", field_value),
         ]
 
@@ -178,7 +180,7 @@ def generate_lr_pdf(lr: LorryReceipt, company: Company) -> bytes:
     shipment_rows = [
         [Paragraph("Origin", field_label), Paragraph(lr.origin, field_value),
          Paragraph("Destination", field_label), Paragraph(lr.destination, field_value)],
-        [Paragraph("Vehicle Number", field_label), Paragraph(f"<b>{lr.vehicle_number}</b>", field_value),
+        [Paragraph("Vehicle Number", field_label), Paragraph(f"<b>{lr.vehicle_number or '—'}</b>", field_value),
          Paragraph("Packages", field_label), Paragraph(str(lr.packages_count), field_value)],
         [Paragraph("Driver Name", field_label), Paragraph(lr.driver_name or "—", field_value),
          Paragraph("Driver Phone", field_label), Paragraph(lr.driver_phone or "—", field_value)],
@@ -187,7 +189,9 @@ def generate_lr_pdf(lr: LorryReceipt, company: Company) -> bytes:
         [Paragraph("Charged Weight (kg)", field_label), Paragraph(f"{lr.charged_weight:,.2f}" if lr.charged_weight else "—", field_value),
          Paragraph("Freight Amount", field_label), Paragraph(_inr(lr.freight_amount), field_value)],
         [Paragraph("Additional Charges", field_label), Paragraph(_inr(lr.additional_charges) if lr.additional_charges else "—", field_value),
-         Paragraph("Total", field_label), Paragraph(_inr((lr.freight_amount or 0) + (lr.additional_charges or 0)), field_value)],
+         Paragraph("Declared Goods Value", field_label), Paragraph(_inr(lr.declared_goods_value) if lr.declared_goods_value is not None else "—", field_value)],
+        [Paragraph("Total", field_label), Paragraph(_inr((lr.freight_amount or 0) + (lr.additional_charges or 0)), field_value),
+         Paragraph("", field_label), Paragraph("", field_value)],
     ]
     shipment_table = Table(shipment_rows, colWidths=[30 * mm, 60 * mm, 30 * mm, 48 * mm])
     shipment_table.setStyle(

@@ -7,14 +7,15 @@ from slowapi.errors import RateLimitExceeded
 
 from app.core.config import settings
 from app.core.limiter import limiter
-from app.database import engine, Base, SessionLocal
+from app.database import SessionLocal
 from app.api import api_router
 from app import crud
+from app.schema import ensure_schema
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    Base.metadata.create_all(bind=engine)
+    ensure_schema()
     db = SessionLocal()
     try:
         crud.seed_demo_data(db)

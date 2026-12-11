@@ -114,7 +114,7 @@ export default function LRDetail() {
           </div>
           <div className="p-4 rounded-lg border bg-slate-50">
             <div className="text-xs text-slate-500 uppercase">Vehicle</div>
-            <div className="text-lg font-bold text-slate-800 font-mono">{lr.vehicle_number}</div>
+            <div className="text-lg font-bold text-slate-800 font-mono">{lr.vehicle_number || "—"}</div>
             <div className="mt-1 text-xs text-slate-500">{lr.driver_name || "—"}</div>
           </div>
           <div className="p-4 rounded-lg border bg-slate-50">
@@ -138,7 +138,7 @@ export default function LRDetail() {
           <div className="space-y-2 text-sm">
             <div><span className="text-slate-500">Name:</span> {lr.consignor_name}</div>
             <div><span className="text-slate-500">Address:</span> {lr.consignor_address}</div>
-            <div><span className="text-slate-500">Phone:</span> {lr.consignor_phone}</div>
+            <div><span className="text-slate-500">Phone:</span> {lr.consignor_phone || "—"}</div>
             {lr.consignor_gstin && <div><span className="text-slate-500">GSTIN:</span> {lr.consignor_gstin}</div>}
           </div>
         </div>
@@ -147,7 +147,7 @@ export default function LRDetail() {
           <div className="space-y-2 text-sm">
             <div><span className="text-slate-500">Name:</span> {lr.consignee_name}</div>
             <div><span className="text-slate-500">Address:</span> {lr.consignee_address}</div>
-            <div><span className="text-slate-500">Phone:</span> {lr.consignee_phone}</div>
+            <div><span className="text-slate-500">Phone:</span> {lr.consignee_phone || "—"}</div>
             {lr.consignee_gstin && <div><span className="text-slate-500">GSTIN:</span> {lr.consignee_gstin}</div>}
           </div>
         </div>
@@ -158,7 +158,7 @@ export default function LRDetail() {
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-sm">
           <div><span className="text-slate-500">Origin:</span> {lr.origin}</div>
           <div><span className="text-slate-500">Destination:</span> {lr.destination}</div>
-          <div><span className="text-slate-500">Vehicle:</span> {lr.vehicle_number}</div>
+          <div><span className="text-slate-500">Vehicle:</span> {lr.vehicle_number || "—"}</div>
           <div><span className="text-slate-500">Driver:</span> {lr.driver_name || "—"}</div>
           <div><span className="text-slate-500">Goods:</span> {lr.goods_description}</div>
           <div><span className="text-slate-500">Packages:</span> {lr.packages_count}</div>
@@ -166,6 +166,9 @@ export default function LRDetail() {
           {lr.charged_weight && <div><span className="text-slate-500">Charged weight:</span> {lr.charged_weight} kg</div>}
           <div><span className="text-slate-500">Freight:</span> ₹{Number(lr.freight_amount).toLocaleString("en-IN")}</div>
           {lr.additional_charges && <div><span className="text-slate-500">Additional:</span> ₹{Number(lr.additional_charges).toLocaleString("en-IN")}</div>}
+          <div><span className="text-slate-500">GST paid by:</span> {lr.gst_paid_by}</div>
+          {lr.eway_bill_number && <div><span className="text-slate-500">E-Way Bill:</span> {lr.eway_bill_number}</div>}
+          {lr.declared_goods_value != null && <div><span className="text-slate-500">Declared goods value:</span> ₹{Number(lr.declared_goods_value).toLocaleString("en-IN")}</div>}
           {lr.remarks && <div className="md:col-span-2"><span className="text-slate-500">Remarks:</span> {lr.remarks}</div>}
         </div>
       </div>

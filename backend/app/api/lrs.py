@@ -229,7 +229,7 @@ def get_lr_whatsapp(
     message = (
         f"Your consignment has been booked. LR No: {lr.lr_number}. "
         f"Route: {lr.origin} to {lr.destination}. "
-        f"Vehicle: {lr.vehicle_number}. "
+        f"Vehicle: {lr.vehicle_number or '—'}. "
         f"Track your shipment: {tracking_url}"
     )
     # WhatsApp click-to-chat: https://wa.me/<phone>?text=<urlencoded>

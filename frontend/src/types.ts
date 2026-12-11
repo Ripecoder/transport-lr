@@ -1,4 +1,5 @@
 export type PaymentType = "To Pay" | "Paid" | "To Be Billed";
+export type GstPaidBy = "Consignor" | "Consignee" | "GTA RCM";
 export type LRStatus = "Booked" | "Dispatched" | "In Transit" | "Out for Delivery" | "Delivered" | "Delivery Exception";
 
 export interface User {
@@ -32,17 +33,20 @@ export interface LorryReceipt {
   booking_date: string;
   payment_type: PaymentType;
   gst_invoice_number: string | null;
+  eway_bill_number: string | null;
+  declared_goods_value: number | null;
+  gst_paid_by: GstPaidBy;
   consignor_name: string;
   consignor_address: string;
-  consignor_phone: string;
+  consignor_phone: string | null;
   consignor_gstin: string | null;
   consignee_name: string;
   consignee_address: string;
-  consignee_phone: string;
+  consignee_phone: string | null;
   consignee_gstin: string | null;
   origin: string;
   destination: string;
-  vehicle_number: string;
+  vehicle_number: string | null;
   driver_name: string | null;
   driver_phone: string | null;
   goods_description: string;
@@ -70,7 +74,7 @@ export interface LorryReceiptListItem {
   payment_type: PaymentType;
   consignor_name: string;
   consignee_name: string;
-  vehicle_number: string;
+  vehicle_number: string | null;
   origin: string;
   destination: string;
   status: LRStatus;
@@ -93,7 +97,7 @@ export interface TrackingShipment {
   booking_date: string;
   origin: string;
   destination: string;
-  vehicle_number: string;
+  vehicle_number: string | null;
   status: LRStatus;
   last_update_time: string | null;
   estimated_delivery_date: string | null;
@@ -120,17 +124,20 @@ export interface CreateLRInput {
   booking_date: string;
   payment_type: PaymentType;
   gst_invoice_number?: string;
+  eway_bill_number?: string;
+  declared_goods_value?: number;
+  gst_paid_by?: GstPaidBy;
   consignor_name: string;
   consignor_address: string;
-  consignor_phone: string;
+  consignor_phone?: string;
   consignor_gstin?: string;
   consignee_name: string;
   consignee_address: string;
-  consignee_phone: string;
+  consignee_phone?: string;
   consignee_gstin?: string;
   origin: string;
   destination: string;
-  vehicle_number: string;
+  vehicle_number?: string;
   driver_name?: string;
   driver_phone?: string;
   goods_description: string;

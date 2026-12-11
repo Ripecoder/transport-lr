@@ -1,0 +1,161 @@
+TRANSPORT-LR: HOW TO START ALL SERVERS
+======================================
+
+All commands below assume the repo root:
+
+    cd ~/transport-lr
+
+You need TWO terminals for normal local use: one for the backend (API) and
+one for the frontend. The database is SQLite by default in backend/.env, so
+no separate database server is required.
+
+Ports:
+    Backend (API):  http://localhost:8000
+    Frontend (app): http://localhost:5173
+
+Demo logins:
+    Admin:    admin@transport.com    / admin123
+    Employee: employee@transport.com / employee123
+
+
+------------------------------------------------------------------------
+OPTION A - LOCAL DEV (recommended, easiest)
+------------------------------------------------------------------------
+
+TERMINAL 1 - Backend server:
+
+    cd ~/transport-lr/backend
+    source .venv/bin/activate
+    uvicorn app.main:app --reload --port 8000
+
+Leave this terminal running. Tables and demo data are created automatically
+on first start.
+
+TERMINAL 2 - Frontend server:
+
+    cd ~/transport-lr/frontend
+    npm run dev
+
+Leave this terminal running, then open:
+
+    http://localhost:5173
+
+To stop either server: press Ctrl+C in its terminal.
+
+
+------------------------------------------------------------------------
+OPTION B - RUN BOTH IN ONE TERMINAL (background)
+------------------------------------------------------------------------
+
+From the repo root:
+
+    cd ~/transport-lr
+
+    ( cd backend && source .venv/bin/activate && uvicorn app.main:app --reload --port 8000 ) &
+    BACKEND_PID=$!
+
+    ( cd frontend && npm run dev ) &
+    FRONTEND_PID=$!
+
+    echo "Backend PID: $BACKEND_PID   Frontend PID: $FRONTEND_PID"
+    echo "Open http://localhost:5173"
+
+To stop both afterwards:
+
+    kill $BACKEND_PID $FRONTEND_PID
+
+
+------------------------------------------------------------------------
+OPTION C - PRODUCTION-STYLE LOCAL RUN (built frontend, one origin)
+------------------------------------------------------------------------
+
+Build the frontend once (or after frontend changes):
+
+    cd ~/transport-lr/frontend
+    npm install
+    npm run build
+
+Then start the backend (TERMINAL 1):
+
+    cd ~/transport-lr/backend
+    source .venv/bin/activate
+    uvicorn app.main:app --port 8000
+
+And serve the built frontend (TERMINAL 2):
+
+    cd ~/transport-lr/frontend
+    npm start
+
+Open:
+
+    http://localhost:5173
+
+The frontend server proxies /api to http://127.0.0.1:8000.
+
+
+------------------------------------------------------------------------
+OPTION D - DOCKER (PostgreSQL + backend + frontend, all servers)
+------------------------------------------------------------------------
+
+From the repo root:
+
+    cd ~/transport-lr
+    cp .env.example .env      # only needed the first time
+    docker compose up --build
+
+Or run in the background:
+
+    docker compose up -d --build
+
+Open:
+
+    http://localhost:5173
+
+Stop and remove the containers:
+
+    docker compose down
+
+Note: use either Docker OR the local options above, not both at the same
+time (they share ports 8000 and 5173; Docker also uses 5432).
+
+
+------------------------------------------------------------------------
+FIRST-TIME / TROUBLESHOOTING
+------------------------------------------------------------------------
+
+If the backend virtualenv does not exist yet:
+
+    cd ~/transport-lr/backend
+    python3 -m venv .venv
+    source .venv/bin/activate
+    pip install -r requirements.txt
+
+If frontend dependencies are missing or you changed package.json:
+
+    cd ~/transport-lr/frontend
+    npm install
+
+Check that the backend is up:
+
+    curl http://localhost:8000/health
+    # expected: {"status":"ok"}
+
+Run backend tests:
+
+    cd ~/transport-lr/backend
+    source .venv/bin/activate
+    python -m pytest tests/ -v
+
+Run frontend typecheck:
+
+    cd ~/transport-lr/frontend
+    npm run typecheck
+
+If a port is already in use, find and stop the old process:
+
+    lsof -i :8000
+    lsof -i :5173
+
+Database location (local SQLite):
+
+    ~/transport-lr/backend/transport_lr.db

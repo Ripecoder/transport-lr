@@ -44,7 +44,7 @@ export default function Tracking() {
           </div>
           <div className="flex items-center justify-between text-xs text-slate-500 border-t pt-3 mt-3">
             <span>Booked: {new Date(shipment.booking_date).toLocaleDateString("en-IN")}</span>
-            <span>Vehicle: <span className="font-mono font-bold text-slate-800">{shipment.vehicle_number}</span></span>
+            <span>Vehicle: <span className="font-mono font-bold text-slate-800">{shipment.vehicle_number || "—"}</span></span>
           </div>
         </div>
 

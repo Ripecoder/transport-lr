@@ -86,20 +86,23 @@ class LorryReceipt(Base):
     booking_date: Mapped[dt.date] = mapped_column(Date, nullable=False)
     payment_type: Mapped[str] = mapped_column(String(20), nullable=False)
     gst_invoice_number: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    eway_bill_number: Mapped[Optional[str]] = mapped_column(String(100), nullable=True)
+    declared_goods_value: Mapped[Optional[float]] = mapped_column(Numeric(12, 2), nullable=True)
+    gst_paid_by: Mapped[str] = mapped_column(String(20), nullable=False, default="Consignee")
 
     consignor_name: Mapped[str] = mapped_column(String(255), nullable=False)
     consignor_address: Mapped[str] = mapped_column(Text, nullable=False)
-    consignor_phone: Mapped[str] = mapped_column(String(50), nullable=False)
+    consignor_phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     consignor_gstin: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
 
     consignee_name: Mapped[str] = mapped_column(String(255), nullable=False)
     consignee_address: Mapped[str] = mapped_column(Text, nullable=False)
-    consignee_phone: Mapped[str] = mapped_column(String(50), nullable=False)
+    consignee_phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     consignee_gstin: Mapped[Optional[str]] = mapped_column(String(20), nullable=True)
 
     origin: Mapped[str] = mapped_column(String(255), nullable=False)
     destination: Mapped[str] = mapped_column(String(255), nullable=False)
-    vehicle_number: Mapped[str] = mapped_column(String(50), nullable=False)
+    vehicle_number: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     driver_name: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
     driver_phone: Mapped[Optional[str]] = mapped_column(String(50), nullable=True)
     goods_description: Mapped[str] = mapped_column(Text, nullable=False)
@@ -186,6 +189,7 @@ class AuditLog(Base):
 
 VALID_STATUSES = ["Booked", "Dispatched", "In Transit", "Out for Delivery", "Delivered", "Delivery Exception"]
 VALID_PAYMENT_TYPES = ["To Pay", "Paid", "To Be Billed"]
+VALID_GST_PAID_BY = ["Consignor", "Consignee", "GTA RCM"]
 
 # Status transition rules: new_status -> allowed previous statuses (None = any)
 STATUS_TRANSITIONS = {

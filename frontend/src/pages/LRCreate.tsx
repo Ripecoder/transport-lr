@@ -11,17 +11,20 @@ const lrSchema = z.object({
   booking_date: z.string().nonempty("Booking date is required"),
   payment_type: z.enum(["To Pay", "Paid", "To Be Billed"]),
   gst_invoice_number: z.string().optional().or(z.literal("")),
+  eway_bill_number: z.string().optional().or(z.literal("")),
+  declared_goods_value: z.literal("").or(z.coerce.number().min(0)).optional(),
+  gst_paid_by: z.enum(["Consignor", "Consignee", "GTA RCM"]),
   consignor_name: z.string().min(2, "Consignor name is required"),
   consignor_address: z.string().min(5, "Consignor address is required"),
-  consignor_phone: z.string().min(6, "Valid phone required"),
+  consignor_phone: z.string().optional().or(z.literal("")),
   consignor_gstin: z.string().optional().or(z.literal("")),
   consignee_name: z.string().min(2, "Consignee name is required"),
   consignee_address: z.string().min(5, "Consignee address is required"),
-  consignee_phone: z.string().min(6, "Valid phone required"),
+  consignee_phone: z.string().optional().or(z.literal("")),
   consignee_gstin: z.string().optional().or(z.literal("")),
   origin: z.string().min(2, "Origin required"),
   destination: z.string().min(2, "Destination required"),
-  vehicle_number: z.string().min(3, "Vehicle number required"),
+  vehicle_number: z.string().optional().or(z.literal("")),
   driver_name: z.string().optional().or(z.literal("")),
   driver_phone: z.string().optional().or(z.literal("")),
   goods_description: z.string().min(3, "Goods description required"),
@@ -37,7 +40,9 @@ const lrSchema = z.object({
 type FormValues = z.infer<typeof lrSchema>;
 
 const OPTIONAL_FIELDS = [
-  "gst_invoice_number", "consignor_gstin", "consignee_gstin", "driver_name", "driver_phone",
+  "gst_invoice_number", "eway_bill_number", "declared_goods_value",
+  "consignor_phone", "consignor_gstin", "consignee_phone", "consignee_gstin",
+  "vehicle_number", "driver_name", "driver_phone",
   "charged_weight", "additional_charges", "remarks", "estimated_delivery_date",
 ] as const;
 
@@ -75,6 +80,9 @@ export default function LRCreate() {
       booking_date: todayLocal(),
       payment_type: "To Pay",
       gst_invoice_number: "",
+      eway_bill_number: "",
+      declared_goods_value: "",
+      gst_paid_by: "Consignee",
       consignor_gstin: "",
       consignee_gstin: "",
       driver_name: "",
@@ -98,17 +106,20 @@ export default function LRCreate() {
           booking_date: res.data.booking_date,
           payment_type: res.data.payment_type,
           gst_invoice_number: res.data.gst_invoice_number || "",
+          eway_bill_number: res.data.eway_bill_number || "",
+          declared_goods_value: res.data.declared_goods_value ?? "",
+          gst_paid_by: res.data.gst_paid_by || "Consignee",
           consignor_name: res.data.consignor_name,
           consignor_address: res.data.consignor_address,
-          consignor_phone: res.data.consignor_phone,
+          consignor_phone: res.data.consignor_phone || "",
           consignor_gstin: res.data.consignor_gstin || "",
           consignee_name: res.data.consignee_name,
           consignee_address: res.data.consignee_address,
-          consignee_phone: res.data.consignee_phone,
+          consignee_phone: res.data.consignee_phone || "",
           consignee_gstin: res.data.consignee_gstin || "",
           origin: res.data.origin,
           destination: res.data.destination,
-          vehicle_number: res.data.vehicle_number,
+          vehicle_number: res.data.vehicle_number || "",
           driver_name: res.data.driver_name || "",
           driver_phone: res.data.driver_phone || "",
           goods_description: res.data.goods_description,
@@ -224,6 +235,13 @@ function ReceiptFields() {
         <option value="To Be Billed">To Be Billed</option>
       </Field>
       <Field label="GST Invoice Number (optional)" name="gst_invoice_number" />
+      <Field label="E-Way Bill Number (optional)" name="eway_bill_number" />
+      <Field label="Declared Goods Value (₹) (optional)" name="declared_goods_value" type="number" step="0.01" />
+      <Field label="GST Paid By" name="gst_paid_by" as="select">
+        <option value="Consignee">Consignee</option>
+        <option value="Consignor">Consignor</option>
+        <option value="GTA RCM">GTA RCM</option>
+      </Field>
       <div className="md:col-span-2">
         <div className="flex items-center gap-2 text-xs text-slate-500 mb-2">
           <RotateCcw className="w-3 h-3" /> The next LR number is reserved when you save.
@@ -249,7 +267,7 @@ function ShipmentFields() {
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
       <Field label="Origin" name="origin" required />
       <Field label="Destination" name="destination" required />
-      <Field label="Vehicle Number" name="vehicle_number" required placeholder="MH12AB1234" />
+      <Field label="Vehicle Number (optional)" name="vehicle_number" placeholder="MH12AB1234" />
       <Field label="Driver Name (optional)" name="driver_name" />
       <Field label="Driver Phone (optional)" name="driver_phone" type="tel" />
       <Field label="Goods Description" name="goods_description" as="textarea" rows={2} required />
@@ -263,7 +281,7 @@ function ShipmentFields() {
   );
 }
 
-function Field({ label, name, type = "text", as = "input", rows, required, placeholder }: any) {
+function Field({ label, name, type = "text", as = "input", rows, required, placeholder, children }: any) {
   const { register, formState: { errors } } = useFormContext();
   const Comp = as as React.ElementType;
   return (
@@ -271,11 +289,11 @@ function Field({ label, name, type = "text", as = "input", rows, required, place
       <label className="label">{label}{required && <span className="text-red-500"> *</span>}</label>
       <Comp
         {...(register as any)(name)}
-        type={type}
-        placeholder={placeholder}
-        rows={rows}
+        {...(as === "select" ? {} : { type, placeholder, rows })}
         className={"input " + (errors[name] ? "border-red-500 ring-2 ring-red-100" : "")}
-      />
+      >
+        {children}
+      </Comp>
       {errors[name] && <span className="text-xs text-red-600">{String(errors[name].message)}</span>}
     </div>
   );

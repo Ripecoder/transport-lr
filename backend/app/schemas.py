@@ -2,7 +2,7 @@ from typing import Optional, List
 from pydantic import BaseModel, ConfigDict, Field, EmailStr, field_validator
 import datetime as dt
 
-from app.models import VALID_STATUSES, VALID_PAYMENT_TYPES
+from app.models import VALID_STATUSES, VALID_PAYMENT_TYPES, VALID_GST_PAID_BY
 
 
 def _blank_to_none(value):
@@ -87,17 +87,20 @@ class LorryReceiptBase(BaseModel):
     booking_date: dt.date
     payment_type: str = "To Pay"
     gst_invoice_number: Optional[str] = None
+    eway_bill_number: Optional[str] = None
+    declared_goods_value: Optional[float] = Field(None, ge=0)
+    gst_paid_by: str = "Consignee"
     consignor_name: str
     consignor_address: str
-    consignor_phone: str
+    consignor_phone: Optional[str] = None
     consignor_gstin: Optional[str] = None
     consignee_name: str
     consignee_address: str
-    consignee_phone: str
+    consignee_phone: Optional[str] = None
     consignee_gstin: Optional[str] = None
     origin: str
     destination: str
-    vehicle_number: str
+    vehicle_number: Optional[str] = None
     driver_name: Optional[str] = None
     driver_phone: Optional[str] = None
     goods_description: str
@@ -110,9 +113,10 @@ class LorryReceiptBase(BaseModel):
     estimated_delivery_date: Optional[dt.date] = None
 
     @field_validator(
-        "gst_invoice_number", "consignor_gstin", "consignee_gstin", "driver_name",
-        "driver_phone", "charged_weight", "additional_charges", "remarks",
-        "estimated_delivery_date", mode="before",
+        "gst_invoice_number", "eway_bill_number", "declared_goods_value",
+        "consignor_phone", "consignor_gstin", "consignee_phone", "consignee_gstin",
+        "vehicle_number", "driver_name", "driver_phone", "charged_weight",
+        "additional_charges", "remarks", "estimated_delivery_date", mode="before",
     )
     @classmethod
     def blank_to_none(cls, v):
@@ -125,6 +129,13 @@ class LorryReceiptBase(BaseModel):
             raise ValueError(f"payment_type must be one of {VALID_PAYMENT_TYPES}")
         return v
 
+    @field_validator("gst_paid_by")
+    @classmethod
+    def validate_gst_paid_by(cls, v):
+        if v not in VALID_GST_PAID_BY:
+            raise ValueError(f"gst_paid_by must be one of {VALID_GST_PAID_BY}")
+        return v
+
 
 class LorryReceiptCreate(LorryReceiptBase):
     pass
@@ -134,6 +145,9 @@ class LorryReceiptUpdate(BaseModel):
     booking_date: Optional[dt.date] = None
     payment_type: Optional[str] = None
     gst_invoice_number: Optional[str] = None
+    eway_bill_number: Optional[str] = None
+    declared_goods_value: Optional[float] = Field(None, ge=0)
+    gst_paid_by: Optional[str] = None
     consignor_name: Optional[str] = None
     consignor_address: Optional[str] = None
     consignor_phone: Optional[str] = None
@@ -157,9 +171,10 @@ class LorryReceiptUpdate(BaseModel):
     estimated_delivery_date: Optional[dt.date] = None
 
     @field_validator(
-        "gst_invoice_number", "consignor_gstin", "consignee_gstin", "driver_name",
-        "driver_phone", "charged_weight", "additional_charges", "remarks",
-        "estimated_delivery_date", mode="before",
+        "gst_invoice_number", "eway_bill_number", "declared_goods_value",
+        "consignor_phone", "consignor_gstin", "consignee_phone", "consignee_gstin",
+        "vehicle_number", "driver_name", "driver_phone", "charged_weight",
+        "additional_charges", "remarks", "estimated_delivery_date", mode="before",
     )
     @classmethod
     def blank_to_none(cls, v):
@@ -170,6 +185,13 @@ class LorryReceiptUpdate(BaseModel):
     def validate_payment_type(cls, v):
         if v is not None and v not in VALID_PAYMENT_TYPES:
             raise ValueError(f"payment_type must be one of {VALID_PAYMENT_TYPES}")
+        return v
+
+    @field_validator("gst_paid_by")
+    @classmethod
+    def validate_gst_paid_by(cls, v):
+        if v is not None and v not in VALID_GST_PAID_BY:
+            raise ValueError(f"gst_paid_by must be one of {VALID_GST_PAID_BY}")
         return v
 
 
@@ -195,7 +217,7 @@ class LorryReceiptListItem(BaseModel):
     payment_type: str
     consignor_name: str
     consignee_name: str
-    vehicle_number: str
+    vehicle_number: Optional[str] = None
     origin: str
     destination: str
     status: str
@@ -237,7 +259,7 @@ class TrackingOut(BaseModel):
     booking_date: dt.date
     origin: str
     destination: str
-    vehicle_number: str
+    vehicle_number: Optional[str] = None
     status: str
     last_update_time: Optional[dt.datetime]
     estimated_delivery_date: Optional[dt.date]
@@ -254,7 +276,7 @@ class WhatsAppMessage(BaseModel):
     lr_number: str
     origin: str
     destination: str
-    vehicle_number: str
+    vehicle_number: Optional[str] = None
     tracking_url: str
 
 

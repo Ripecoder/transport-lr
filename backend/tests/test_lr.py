@@ -157,6 +157,62 @@ def test_create_lr_accepts_blank_optional_fields(client, db_session):
     assert data["estimated_delivery_date"] is None
 
 
+def test_create_lr_fast_demo_without_contact_or_vehicle(client, db_session):
+    company = make_company(db_session)
+    user = make_user(db_session, company)
+    set_current_user(client, user)
+    db_session.commit()
+
+    payload = base_lr_payload()
+    for field in ("consignor_phone", "consignee_phone", "vehicle_number"):
+        payload.pop(field)
+
+    resp = client.post("/api/lrs/", json=payload)
+    assert resp.status_code == 201, resp.text
+    data = resp.json()
+    assert data["consignor_phone"] is None
+    assert data["consignee_phone"] is None
+    assert data["vehicle_number"] is None
+    assert data["gst_paid_by"] == "Consignee"
+
+    # Drafting without contacts/vehicle must not break finalize, lists, PDF or tracking.
+    lr_id = data["id"]
+    finalized = client.post(f"/api/lrs/{lr_id}/finalize")
+    assert finalized.status_code == 200, finalized.text
+    token = finalized.json()["tracking_token"]
+
+    assert client.get("/api/lrs/").status_code == 200
+    assert client.get(f"/api/lrs/{lr_id}").json()["vehicle_number"] is None
+    assert client.get(f"/api/lrs/{lr_id}/pdf").status_code == 200
+    tracking = client.get(f"/api/track/{token}")
+    assert tracking.status_code == 200, tracking.text
+    assert tracking.json()["vehicle_number"] is None
+
+
+def test_gst_fields_persist_and_validate(client, db_session):
+    company = make_company(db_session)
+    user = make_user(db_session, company)
+    set_current_user(client, user)
+    db_session.commit()
+
+    payload = base_lr_payload()
+    payload.update({
+        "eway_bill_number": "EWB1234567890",
+        "declared_goods_value": 125000.50,
+        "gst_paid_by": "GTA RCM",
+    })
+    resp = client.post("/api/lrs/", json=payload)
+    assert resp.status_code == 201, resp.text
+    data = resp.json()
+    assert data["eway_bill_number"] == "EWB1234567890"
+    assert data["declared_goods_value"] == 125000.5
+    assert data["gst_paid_by"] == "GTA RCM"
+
+    bad = base_lr_payload()
+    bad["gst_paid_by"] = "BOGUS"
+    assert client.post("/api/lrs/", json=bad).status_code == 422
+
+
 def test_prevent_duplicate_lr_number(client, db_session):
     company = make_company(db_session)
     user = make_user(db_session, company)
