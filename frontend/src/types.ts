@@ -27,6 +27,23 @@ export interface Company {
   updated_at: string;
 }
 
+
+export type SubscriptionStatus = "TRIAL" | "ACTIVE" | "SUSPENDED";
+
+export interface TrialStatus {
+  subscription_status: SubscriptionStatus;
+  trial_started_at: string | null;
+  trial_ends_at: string | null;
+  trial_lr_limit: number;
+  finalized_lr_count: number;
+  remaining_lrs: number;
+  days_left: number;
+  is_blocked: boolean;
+  blocked_code: string | null;
+  blocked_message: string | null;
+  whatsapp_url: string;
+}
+
 export interface LorryReceipt {
   id: number;
   lr_number: string;
@@ -40,10 +57,12 @@ export interface LorryReceipt {
   consignor_address: string;
   consignor_phone: string | null;
   consignor_gstin: string | null;
+  consignor_party_id: number | null;
   consignee_name: string;
   consignee_address: string;
   consignee_phone: string | null;
   consignee_gstin: string | null;
+  consignee_party_id: number | null;
   origin: string;
   destination: string;
   vehicle_number: string | null;
@@ -131,10 +150,12 @@ export interface CreateLRInput {
   consignor_address: string;
   consignor_phone?: string;
   consignor_gstin?: string;
+  consignor_party_id?: number | null;
   consignee_name: string;
   consignee_address: string;
   consignee_phone?: string;
   consignee_gstin?: string;
+  consignee_party_id?: number | null;
   origin: string;
   destination: string;
   vehicle_number?: string;
@@ -148,4 +169,90 @@ export interface CreateLRInput {
   additional_charges?: number;
   remarks?: string;
   estimated_delivery_date?: string;
+}
+
+export type Period = "today" | "week" | "month" | "fy" | "custom";
+export type PartyRoleHint = "consignor" | "consignee" | "both";
+
+export interface Party {
+  id: number;
+  company_id: number;
+  name: string;
+  address_line_1: string;
+  address_line_2: string | null;
+  address_line_3: string | null;
+  city: string | null;
+  state: string | null;
+  pincode: string | null;
+  phone: string | null;
+  gstin: string | null;
+  email: string | null;
+  notes: string | null;
+  role_hint: PartyRoleHint;
+  is_active: boolean;
+  created_by_id: number | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PartyInput {
+  name: string;
+  address_line_1: string;
+  address_line_2?: string;
+  address_line_3?: string;
+  city?: string;
+  state?: string;
+  pincode?: string;
+  phone?: string;
+  gstin?: string;
+  email?: string;
+  notes?: string;
+  role_hint: PartyRoleHint;
+  is_active?: boolean;
+}
+
+export interface PartySearchItem {
+  id: number;
+  name: string;
+  gstin: string | null;
+  phone: string | null;
+  city: string | null;
+  state: string | null;
+  role_hint: PartyRoleHint;
+  is_active: boolean;
+}
+
+export interface Summary {
+  period: string;
+  from_date: string | null;
+  to_date: string | null;
+  start_iso: string;
+  end_iso: string;
+  date_range_label: string;
+  lr_count: number;
+  total_freight: number;
+  total_packages: number;
+  total_weight: number;
+  delivered_count: number;
+  in_transit_count: number;
+  exceptions_count: number;
+  status_counts: Record<string, number>;
+  payment_mode_counts: Record<string, number>;
+  payment_mode_freight: Record<string, number>;
+  party_ids: number[];
+}
+
+export interface PartyNumbers {
+  party_id: number;
+  period: string;
+  from_date: string | null;
+  to_date: string | null;
+  date_range_label: string;
+  as_consignor: number;
+  as_consignee: number;
+  total: number;
+  total_freight: number;
+  total_packages: number;
+  total_weight: number;
+  status_counts: Record<string, number>;
 }

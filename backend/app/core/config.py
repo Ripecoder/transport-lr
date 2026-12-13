@@ -1,8 +1,11 @@
+from typing import Optional
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
 class Settings(BaseSettings):
-    DATABASE_URL: str = "postgresql+psycopg2://postgres:postgres@localhost:5432/transport_lr"
+    DATABASE_URL: str = "postgresql+psycopg2://postgres:postgres@localhost:6543/transport_lr"
+    MIGRATION_DATABASE_URL: Optional[str] = None
     SECRET_KEY: str = "dev-secret-change-me"
     JWT_SECRET_KEY: str = "dev-jwt-secret-change-me"
     JWT_ALGORITHM: str = "HS256"
@@ -25,6 +28,7 @@ class Settings(BaseSettings):
     TRACKING_TOKEN_BYTES: int = 32
     RATE_LIMIT_TRACKING: str = "30/minute"
     COOKIE_SECURE: bool = False
+    TRIAL_WHATSAPP_URL: str = "https://wa.me/919876543210"
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")
 

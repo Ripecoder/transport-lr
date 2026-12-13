@@ -2,10 +2,14 @@ import { useEffect, useState } from "react";
 import { useForm, FormProvider, useFormContext } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
-import { useNavigate, Link, useParams } from "react-router-dom";
+import { useNavigate, Link, useParams, useSearchParams } from "react-router-dom";
 import api from "@/services/api";
 import { Save, FileText, Send, Truck, Building, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
+import PartyCombobox from "@/components/PartyCombobox";
+import { useAuth } from "@/context/AuthContext";
+import { formatPartyAddress } from "@/lib/parties";
+import type { Party } from "@/types";
 
 const lrSchema = z.object({
   booking_date: z.string().nonempty("Booking date is required"),
@@ -18,10 +22,12 @@ const lrSchema = z.object({
   consignor_address: z.string().min(5, "Consignor address is required"),
   consignor_phone: z.string().optional().or(z.literal("")),
   consignor_gstin: z.string().optional().or(z.literal("")),
+  consignor_party_id: z.number().nullable().optional(),
   consignee_name: z.string().min(2, "Consignee name is required"),
   consignee_address: z.string().min(5, "Consignee address is required"),
   consignee_phone: z.string().optional().or(z.literal("")),
   consignee_gstin: z.string().optional().or(z.literal("")),
+  consignee_party_id: z.number().nullable().optional(),
   origin: z.string().min(2, "Origin required"),
   destination: z.string().min(2, "Destination required"),
   vehicle_number: z.string().optional().or(z.literal("")),
@@ -68,7 +74,10 @@ const SECTIONS = [
 
 export default function LRCreate() {
   const navigate = useNavigate();
+  const { trial, refreshTrial } = useAuth();
+  const blocked = !!trial?.is_blocked;
   const { id } = useParams<{ id?: string }>();
+  const [searchParams] = useSearchParams();
   const editing = !!id;
   const [loading, setLoading] = useState(false);
   const [loadingExisting, setLoadingExisting] = useState(!!id);
@@ -84,7 +93,9 @@ export default function LRCreate() {
       declared_goods_value: "",
       gst_paid_by: "Consignee",
       consignor_gstin: "",
+      consignor_party_id: null,
       consignee_gstin: "",
+      consignee_party_id: null,
       driver_name: "",
       driver_phone: "",
       charged_weight: "",
@@ -113,10 +124,12 @@ export default function LRCreate() {
           consignor_address: res.data.consignor_address,
           consignor_phone: res.data.consignor_phone || "",
           consignor_gstin: res.data.consignor_gstin || "",
+          consignor_party_id: res.data.consignor_party_id ?? null,
           consignee_name: res.data.consignee_name,
           consignee_address: res.data.consignee_address,
           consignee_phone: res.data.consignee_phone || "",
           consignee_gstin: res.data.consignee_gstin || "",
+          consignee_party_id: res.data.consignee_party_id ?? null,
           origin: res.data.origin,
           destination: res.data.destination,
           vehicle_number: res.data.vehicle_number || "",
@@ -141,7 +154,30 @@ export default function LRCreate() {
     return () => { cancelled = true; };
   }, [id]);
 
+  useEffect(() => {
+    if (editing) return;
+    const partyId = Number(searchParams.get("party_id"));
+    const role = searchParams.get("role");
+    if (!partyId || (role !== "consignor" && role !== "consignee")) return;
+    api.get(`/parties/${partyId}`)
+      .then((res) => {
+        const party: Party = res.data;
+        methods.setValue(`${role}_name` as any, party.name, { shouldValidate: true });
+        methods.setValue(`${role}_address` as any, formatPartyAddress(party), { shouldValidate: true });
+        methods.setValue(`${role}_phone` as any, party.phone || "");
+        methods.setValue(`${role}_gstin` as any, party.gstin || "");
+        methods.setValue(`${role}_party_id` as any, party.id);
+        toast.success(`Pre-filled ${role} from ${party.name}`);
+      })
+      .catch(() => toast.error("Could not load the selected party"));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   const onSubmit = async (values: FormValues, finalize: boolean = false) => {
+    if (blocked && (finalize || !editing)) {
+      toast.error(trial?.blocked_message || "Your free trial has ended.");
+      return;
+    }
     if (editing && !existing) {
       toast.error("LR is still loading. Please try again.");
       return;
@@ -158,6 +194,7 @@ export default function LRCreate() {
       const lr = res.data;
       if (finalize) {
         await api.post(`/lrs/${lr.id}/finalize`);
+        await refreshTrial();
         toast.success("LR finalized: " + lr.lr_number);
         navigate(`/lrs/${lr.id}`);
       } else {
@@ -165,7 +202,8 @@ export default function LRCreate() {
         navigate(`/lrs/${lr.id}`);
       }
     } catch (e: any) {
-      toast.error(e.response?.data?.detail || "Save failed");
+      const detail = e.response?.data?.detail;
+      toast.error(typeof detail === "string" ? detail : detail?.message || "Save failed");
     } finally {
       setLoading(false);
     }
@@ -180,6 +218,15 @@ export default function LRCreate() {
         </span>
       </div>
       <p className="text-sm text-slate-500">Fill in the details. Save as draft, or finalize to generate the PDF and customer tracking link.</p>
+
+      {trial?.is_blocked && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <p>{trial.blocked_message}</p>
+          <a href={trial.whatsapp_url} target="_blank" rel="noopener noreferrer" className="btn-primary inline-flex mt-3">
+            Contact us on WhatsApp
+          </a>
+        </div>
+      )}
 
       <form id="lr-form" onSubmit={methods.handleSubmit((values) => onSubmit(values, true))} className="space-y-6">
         <FormProvider {...methods}>
@@ -206,7 +253,7 @@ export default function LRCreate() {
           <button
             type="button"
             onClick={() => methods.handleSubmit((values) => onSubmit(values, false))()}
-            disabled={loading || loadingExisting}
+            disabled={loading || loadingExisting || (blocked && !editing)}
             className="btn-secondary disabled:opacity-60 disabled:pointer-events-none"
           >
             <Save className="w-4 h-4 mr-2" /> Save Draft
@@ -214,7 +261,7 @@ export default function LRCreate() {
           <button
             type="submit"
             form="lr-form"
-            disabled={loading || loadingExisting}
+            disabled={loading || loadingExisting || blocked}
             className="btn-primary disabled:opacity-60 disabled:pointer-events-none"
           >
             <Send className="w-4 h-4 mr-2" /> Finalize & Generate LR
@@ -254,7 +301,7 @@ function ReceiptFields() {
 function PartyFields({ prefix, label }: { prefix: string; label: string }) {
   return (
     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-      <Field label={label + " Name"} name={prefix + "_name"} required />
+      <PartyCombobox prefix={prefix as "consignor" | "consignee"} label={label.replace(" (Sender)", "").replace(" (Receiver)", "")} />
       <Field label="Address" name={prefix + "_address"} as="textarea" rows={2} />
       <Field label="Phone" name={prefix + "_phone"} type="tel" />
       <Field label="GSTIN (optional)" name={prefix + "_gstin"} placeholder="22AAAAA0000A1Z5" />
@@ -281,7 +328,7 @@ function ShipmentFields() {
   );
 }
 
-function Field({ label, name, type = "text", as = "input", rows, required, placeholder, children }: any) {
+function Field({ label, name, type = "text", as = "input", rows, step, required, placeholder, children }: any) {
   const { register, formState: { errors } } = useFormContext();
   const Comp = as as React.ElementType;
   return (
@@ -289,7 +336,7 @@ function Field({ label, name, type = "text", as = "input", rows, required, place
       <label className="label">{label}{required && <span className="text-red-500"> *</span>}</label>
       <Comp
         {...(register as any)(name)}
-        {...(as === "select" ? {} : { type, placeholder, rows })}
+        {...(as === "select" ? {} : { type, placeholder, rows, step })}
         className={"input " + (errors[name] ? "border-red-500 ring-2 ring-red-100" : "")}
       >
         {children}

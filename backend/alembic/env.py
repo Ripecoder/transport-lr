@@ -17,8 +17,9 @@ config = context.config
 if config.config_file_name is not None:
     fileConfig(config.config_file_name)
 
-# override sqlalchemy url from env
-config.set_main_option("sqlalchemy.url", settings.DATABASE_URL)
+# override sqlalchemy url from env. configparser treats "%" as interpolation,
+# so escape it; SQLAlchemy receives the unescaped value.
+config.set_main_option("sqlalchemy.url", settings.DATABASE_URL.replace("%", "%%"))
 
 target_metadata = Base.metadata
 

@@ -3,6 +3,7 @@ from pathlib import Path
 
 from alembic import command
 from alembic.config import Config
+from alembic.script import ScriptDirectory
 from sqlalchemy import inspect, text
 
 from app.database import Base, engine
@@ -12,13 +13,21 @@ logger = logging.getLogger(__name__)
 
 # Revision that represents the original schema created by the first migration.
 _INITIAL_REVISION = "b445f47443c3"
+# Current head before the parties migration was introduced.
+_PRE_PARTIES_REVISION = "9f3c1d7a2b64"
 
 
 def _alembic_config() -> Config:
     backend_dir = Path(__file__).resolve().parent.parent
-    config = Config(str(backend_dir / "alembic.ini"))
+    # Build the config programmatically so Alembic does not call logging.fileConfig
+    # from inside the application's startup/lifespan context.
+    config = Config()
     config.set_main_option("script_location", str(backend_dir / "alembic"))
     return config
+
+
+def _head_revision(config: Config) -> str:
+    return ScriptDirectory.from_config(config).get_current_head()
 
 
 def _applied_revisions() -> list[str]:
@@ -37,6 +46,11 @@ def upgrade_schema() -> None:
     stamped at the initial revision so only the newer migrations are applied.
     """
     config = _alembic_config()
+    applied = _applied_revisions()
+    head = _head_revision(config)
+    if head in applied:
+        return
+
     inspector = inspect(engine)
 
     if not inspector.has_table("lorry_receipts"):
@@ -44,9 +58,15 @@ def upgrade_schema() -> None:
         command.stamp(config, "head")
         return
 
-    if not _applied_revisions():
+    if not applied:
         columns = {col["name"] for col in inspector.get_columns("lorry_receipts")}
-        command.stamp(config, "head" if "gst_paid_by" in columns else _INITIAL_REVISION)
+        if "gst_paid_by" not in columns:
+            target = _INITIAL_REVISION
+        elif inspector.has_table("parties"):
+            target = "head"
+        else:
+            target = _PRE_PARTIES_REVISION
+        command.stamp(config, target)
 
     command.upgrade(config, "head")
 

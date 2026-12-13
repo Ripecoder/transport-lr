@@ -1,8 +1,19 @@
-import { useState, useEffect } from "react";
+import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import api from "@/services/api";
-import type { DashboardStats, LorryReceiptListItem } from "@/types";
-import { Truck, Search, Filter, Plus, Clock, CheckCircle, AlertTriangle, Loader2, Barcode } from "lucide-react";
+import type { LorryReceiptListItem, Period, Summary } from "@/types";
+import { Search, Plus, Loader2, Barcode, Download } from "lucide-react";
+import { toast } from "sonner";
+import PeriodSelector from "@/components/PeriodSelector";
+import PartyMultiSelect from "@/components/PartyMultiSelect";
+import SummaryCards from "@/components/SummaryCards";
+import { useAuth } from "@/context/AuthContext";
+
+const PAYMENT_MODE_LABELS: Record<string, string> = {
+  PAID: "Paid",
+  TO_PAY: "To Pay",
+  TBB: "To Be Billed",
+};
 
 const STATUS_COLORS: Record<string, string> = {
   Booked: "bg-blue-50 text-blue-700",
@@ -13,26 +24,56 @@ const STATUS_COLORS: Record<string, string> = {
   "Delivery Exception": "bg-red-50 text-red-700",
 };
 
+function todayStr() {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
 export default function Dashboard() {
-  const [stats, setStats] = useState<DashboardStats>({ total_lrs: 0, in_transit: 0, delivered: 0, awaiting_dispatch: 0 });
+  const { trial } = useAuth();
+  const blocked = !!trial?.is_blocked;
+  const [summary, setSummary] = useState<Summary | null>(null);
   const [lrs, setLrs] = useState<LorryReceiptListItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [error, setError] = useState("");
   const [total, setTotal] = useState(0);
+  const [period, setPeriod] = useState<Period>("month");
+  const [from, setFrom] = useState(todayStr());
+  const [to, setTo] = useState(todayStr());
+  const [partyIds, setPartyIds] = useState<number[]>([]);
+  const [exporting, setExporting] = useState(false);
+
+  const rangeParams = () => {
+    const params: Record<string, string> = { period };
+    if (period === "custom") {
+      params.from = from;
+      params.to = to;
+    }
+    if (partyIds.length > 0) params.party_ids = partyIds.join(",");
+    return params;
+  };
 
   useEffect(() => {
     let cancelled = false;
     const fetchData = async () => {
       setLoading(true);
       try {
+        const params = rangeParams();
         const [sRes, lRes] = await Promise.all([
-          api.get("/dashboard/stats"),
-          api.get("/lrs/", { params: { search: search || undefined, status: statusFilter || undefined, limit: 100 } }),
+          api.get("/summary", { params }),
+          api.get("/lrs/", {
+            params: {
+              ...params,
+              search: search || undefined,
+              status: statusFilter || undefined,
+              limit: 100,
+            },
+          }),
         ]);
         if (!cancelled) {
-          setStats(sRes.data);
+          setSummary(sRes.data);
           setLrs(lRes.data.items);
           setTotal(lRes.data.total);
           setError("");
@@ -48,7 +89,34 @@ export default function Dashboard() {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [search, statusFilter]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [search, statusFilter, period, from, to, partyIds.join(",")]);
+
+  const exportCsv = async () => {
+    setExporting(true);
+    try {
+      const res = await api.get("/summary/export.csv", {
+        params: { ...rangeParams() },
+        responseType: "blob",
+      });
+      const disposition = res.headers["content-disposition"] || "";
+      const match = disposition.match(/filename="?([^";]+)"?/);
+      const filename = match?.[1] || "transport-lr.csv";
+      const url = URL.createObjectURL(new Blob([res.data], { type: "text/csv;charset=utf-8" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = filename;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+      toast.success(`Exported ${res.headers["x-row-count"] || ""} LRs`);
+    } catch (e: any) {
+      toast.error(e.response?.data?.detail || "Export failed");
+    } finally {
+      setExporting(false);
+    }
+  };
 
   return (
     <div className="space-y-5">
@@ -57,16 +125,73 @@ export default function Dashboard() {
           <h1 className="text-2xl font-bold text-slate-900">Dashboard</h1>
           <p className="text-slate-500 text-sm">Manage your lorry receipts and track shipments. {total} LR{total === 1 ? "" : "s"} found.</p>
         </div>
-        <Link to="/create" className="btn-primary">
-          <Plus className="w-4 h-4 mr-2" /> Create New LR
-        </Link>
+        {blocked ? (
+          <button type="button" disabled className="btn-primary disabled:opacity-60 disabled:pointer-events-none">
+            <Plus className="w-4 h-4 mr-2" /> Create New LR
+          </button>
+        ) : (
+          <Link to="/create" className="btn-primary">
+            <Plus className="w-4 h-4 mr-2" /> Create New LR
+          </Link>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
-        <StatCard title="Total LRs" value={stats.total_lrs} icon={<Truck className="w-5 h-5" />} color="bg-slate-100 text-slate-700" />
-        <StatCard title="Awaiting Dispatch" value={stats.awaiting_dispatch} icon={<Clock className="w-5 h-5" />} color="bg-amber-100 text-amber-700" />
-        <StatCard title="In Transit" value={stats.in_transit} icon={<AlertTriangle className="w-5 h-5" />} color="bg-indigo-100 text-indigo-700" />
-        <StatCard title="Delivered" value={stats.delivered} icon={<CheckCircle className="w-5 h-5" />} color="bg-green-100 text-green-700" />
+      {trial?.is_blocked && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          <p>{trial.blocked_message}</p>
+          <a href={trial.whatsapp_url} target="_blank" rel="noopener noreferrer" className="btn-primary inline-flex mt-3">
+            Contact us on WhatsApp
+          </a>
+        </div>
+      )}
+
+      <div className="card space-y-4">
+        <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+          <PeriodSelector period={period} setPeriod={setPeriod} from={from} setFrom={setFrom} to={to} setTo={setTo} />
+          <div className="flex flex-wrap items-center gap-2">
+            <PartyMultiSelect value={partyIds} onChange={setPartyIds} />
+            <button className="btn-secondary" onClick={exportCsv} disabled={exporting || !summary}>
+              {exporting ? <Loader2 className="w-4 h-4 mr-2 animate-spin" /> : <Download className="w-4 h-4 mr-2" />}
+              Export CSV
+            </button>
+          </div>
+        </div>
+
+        <p className="text-xs text-slate-500">Counting: {summary?.date_range_label || "…"}</p>
+
+        {error && <p className="text-sm text-red-600">{error}</p>}
+
+        {summary ? (
+          <>
+            <SummaryCards
+              cards={[
+                { label: "LR Count", value: summary.lr_count },
+                { label: "Total Freight", value: `₹${summary.total_freight.toLocaleString("en-IN")}` },
+                { label: "Packages", value: summary.total_packages },
+                { label: "Delivered", value: summary.delivered_count },
+                { label: "In Transit", value: summary.in_transit_count, hint: "Dispatched / transit / out for delivery" },
+                { label: "Exceptions", value: summary.exceptions_count, tone: summary.exceptions_count ? "bg-red-50 border-red-100" : "" },
+              ]}
+            />
+            <div className="flex flex-wrap gap-2">
+              {Object.entries(summary.status_counts).map(([status, count]) => (
+                <span key={status} className="px-2 py-1 rounded bg-slate-50 border border-slate-200 text-xs text-slate-600">
+                  {status}: <strong>{count}</strong>
+                </span>
+              ))}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              {Object.entries(summary.payment_mode_counts ?? {}).map(([mode, count]) => (
+                <span key={mode} className="px-2 py-1 rounded bg-emerald-50 border border-emerald-100 text-xs text-emerald-700">
+                  {PAYMENT_MODE_LABELS[mode] ?? mode}: <strong>{count}</strong>
+                  {" · "}₹{(summary.payment_mode_freight?.[mode] ?? 0).toLocaleString("en-IN")}
+                </span>
+              ))}
+            </div>
+          </>
+        ) : (
+          <div className="h-24 flex items-center justify-center"><Loader2 className="w-6 h-6 animate-spin text-accent" /></div>
+        )}
       </div>
 
       <div className="card">
@@ -80,11 +205,7 @@ export default function Dashboard() {
               onChange={(e) => setSearch(e.target.value)}
             />
           </div>
-          <select
-            className="input"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-          >
+          <select className="input" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
             <option value="">All statuses</option>
             <option value="Booked">Booked</option>
             <option value="Dispatched">Dispatched</option>
@@ -94,7 +215,6 @@ export default function Dashboard() {
             <option value="Delivery Exception">Delivery Exception</option>
           </select>
         </div>
-        {error && <p className="mb-3 text-sm text-red-600">{error}</p>}
         {loading ? (
           <div className="h-64 flex items-center justify-center"><Loader2 className="w-8 h-8 animate-spin text-accent" /></div>
         ) : lrs.length === 0 ? (
@@ -142,18 +262,3 @@ export default function Dashboard() {
     </div>
   );
 }
-
-function StatCard({ title, value, icon, color }: { title: string; value: number; icon: React.ReactNode; color: string }) {
-  return (
-    <div className={`card ${color}`}>
-      <div className="flex items-center gap-3">
-        <div className="p-2 rounded bg-white/60">{icon}</div>
-        <div>
-          <div className="text-xs text-slate-500">{title}</div>
-          <div className="text-2xl font-bold text-slate-900">{value}</div>
-        </div>
-      </div>
-    </div>
-  );
-}
-

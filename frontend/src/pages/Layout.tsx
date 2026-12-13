@@ -1,13 +1,17 @@
 import { NavLink, Outlet } from "react-router-dom";
 import { useAuth } from "@/context/AuthContext";
-import { LayoutDashboard, Truck, FileText, Settings as SettingsIcon, LogOut } from "lucide-react";
+import { LayoutDashboard, Truck, FileText, Settings as SettingsIcon, LogOut, Users } from "lucide-react";
 
 export default function Layout() {
-  const { user, logout } = useAuth();
+  const { user, trial, logout } = useAuth();
+  const trialLabel = trial?.subscription_status === "TRIAL" && !trial.is_blocked
+    ? `Trial: ${trial.remaining_lrs} of ${trial.trial_lr_limit} LRs left · ${trial.days_left} day${trial.days_left === 1 ? "" : "s"} left`
+    : null;
 
   const nav = [
     { name: "Dashboard", href: "/", icon: LayoutDashboard },
     { name: "Create LR", href: "/create", icon: FileText },
+    { name: "Parties", href: "/parties", icon: Users },
     { name: "Company Settings", href: "/settings", icon: SettingsIcon },
   ];
 
@@ -47,6 +51,7 @@ export default function Layout() {
         <header className="h-16 border-b border-slate-200 bg-white flex items-center justify-between px-6">
           <div className="text-lg font-semibold text-slate-800">Dashboard</div>
           <div className="flex items-center gap-3">
+            {trialLabel && <span className="text-xs text-slate-500">{trialLabel}</span>}
             <span className="text-sm text-slate-500">{user?.full_name}</span>
           </div>
         </header>

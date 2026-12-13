@@ -1,5 +1,6 @@
 import datetime as dt
 import secrets
+from decimal import Decimal
 from typing import Optional, List, Tuple
 
 from sqlalchemy.orm import Session, joinedload
@@ -189,10 +190,24 @@ def list_lrs(
     skip: int = 0,
     limit: int = 50,
     company_id: Optional[int] = None,
+    party_ids: Optional[List[int]] = None,
+    created_from: Optional[dt.datetime] = None,
+    created_to: Optional[dt.datetime] = None,
 ) -> Tuple[List[models.LorryReceipt], int]:
     query = db.query(models.LorryReceipt).options(joinedload(models.LorryReceipt.created_by))
     if company_id is not None:
         query = query.filter(models.LorryReceipt.company_id == company_id)
+    if created_from is not None:
+        query = query.filter(models.LorryReceipt.created_at >= created_from)
+    if created_to is not None:
+        query = query.filter(models.LorryReceipt.created_at <= created_to)
+    if party_ids:
+        query = query.filter(
+            or_(
+                models.LorryReceipt.consignor_party_id.in_(party_ids),
+                models.LorryReceipt.consignee_party_id.in_(party_ids),
+            )
+        )
     if search:
         like = f"%{search}%"
         query = query.filter(
@@ -284,14 +299,161 @@ def get_status_history(db: Session, lr_id: int) -> List[models.ShipmentStatusHis
     )
 
 
+# --- Parties ---
+def get_party(db: Session, party_id: int, company_id: Optional[int] = None) -> Optional[models.Party]:
+    query = db.query(models.Party).filter(models.Party.id == party_id)
+    if company_id is not None:
+        query = query.filter(models.Party.company_id == company_id)
+    return query.first()
+
+
+def get_party_by_gstin(db: Session, company_id: int, gstin: Optional[str]) -> Optional[models.Party]:
+    if not gstin:
+        return None
+    return (
+        db.query(models.Party)
+        .filter(models.Party.company_id == company_id, models.Party.gstin == gstin)
+        .first()
+    )
+
+
+def _party_role_filter(query, role: Optional[str]):
+    if role in ("consignor", "consignee"):
+        return query.filter(models.Party.role_hint.in_([role, "both"]))
+    return query
+
+
+def search_parties(
+    db: Session,
+    company_id: int,
+    q: Optional[str] = None,
+    role: Optional[str] = None,
+    limit: int = 10,
+    active_only: bool = True,
+) -> List[models.Party]:
+    query = db.query(models.Party).filter(models.Party.company_id == company_id)
+    if active_only:
+        query = query.filter(models.Party.is_active == True)  # noqa: E712
+    query = _party_role_filter(query, role)
+    if q and q.strip():
+        like = f"%{q.strip()}%"
+        query = query.filter(
+            or_(
+                models.Party.name.ilike(like),
+                models.Party.gstin.ilike(like),
+                models.Party.phone.ilike(like),
+                models.Party.city.ilike(like),
+            )
+        )
+    return query.order_by(models.Party.name.asc()).limit(max(1, min(limit, 50))).all()
+
+
+def list_parties(
+    db: Session,
+    company_id: int,
+    search: Optional[str] = None,
+    is_active: Optional[bool] = None,
+    role: Optional[str] = None,
+    skip: int = 0,
+    limit: int = 100,
+) -> Tuple[List[models.Party], int]:
+    query = db.query(models.Party).filter(models.Party.company_id == company_id)
+    if is_active is not None:
+        query = query.filter(models.Party.is_active == is_active)
+    query = _party_role_filter(query, role)
+    if search and search.strip():
+        like = f"%{search.strip()}%"
+        query = query.filter(
+            or_(
+                models.Party.name.ilike(like),
+                models.Party.gstin.ilike(like),
+                models.Party.phone.ilike(like),
+                models.Party.city.ilike(like),
+            )
+        )
+    total = query.count()
+    items = query.order_by(models.Party.name.asc()).offset(skip).limit(limit).all()
+    return items, total
+
+
+def create_party(
+    db: Session,
+    party_in: schemas.PartyCreate,
+    company_id: int,
+    created_by: Optional[models.User] = None,
+) -> models.Party:
+    party = models.Party(
+        **party_in.model_dump(),
+        company_id=company_id,
+        created_by_id=created_by.id if created_by else None,
+    )
+    db.add(party)
+    db.commit()
+    db.refresh(party)
+    return party
+
+
+def update_party(db: Session, party: models.Party, party_in: schemas.PartyUpdate) -> models.Party:
+    data = party_in.model_dump(exclude_unset=True)
+    for key, value in data.items():
+        setattr(party, key, value)
+    party.updated_at = _utcnow()
+    db.add(party)
+    db.commit()
+    db.refresh(party)
+    return party
+
+
+def delete_party(db: Session, party: models.Party) -> None:
+    db.delete(party)
+    db.commit()
+
+
+def party_lr_count(db: Session, party_id: int) -> int:
+    return (
+        db.query(models.LorryReceipt)
+        .filter(
+            or_(
+                models.LorryReceipt.consignor_party_id == party_id,
+                models.LorryReceipt.consignee_party_id == party_id,
+            )
+        )
+        .count()
+    )
+
+
 # --- Audit log ---
-def add_audit_log(db: Session, action: str, entity_type: str, entity_id: Optional[str] = None, details: Optional[str] = None, user: Optional[models.User] = None, ip_address: Optional[str] = None) -> models.AuditLog:
+def audit_snapshot(obj, fields: List[str]) -> dict:
+    values = {}
+    for field in fields:
+        value = getattr(obj, field, None)
+        if isinstance(value, (dt.datetime, dt.date)):
+            value = value.isoformat()
+        elif isinstance(value, Decimal):
+            value = float(value)
+        values[field] = value
+    return values
+
+
+def add_audit_log(
+    db: Session,
+    action: str,
+    entity_type: str,
+    entity_id: Optional[str] = None,
+    details: Optional[str] = None,
+    user: Optional[models.User] = None,
+    ip_address: Optional[str] = None,
+    before_values: Optional[dict] = None,
+    after_values: Optional[dict] = None,
+) -> models.AuditLog:
     log = models.AuditLog(
         user_id=user.id if user else None,
         action=action,
         entity_type=entity_type,
         entity_id=entity_id,
         details=details,
+        before_values=before_values,
+        after_values=after_values,
         ip_address=ip_address,
     )
     db.add(log)

@@ -22,6 +22,7 @@ export default function LRDetail() {
   const [location, setLocation] = useState("");
   const [remarks, setRemarks] = useState("");
   const [updating, setUpdating] = useState(false);
+  const [savingParty, setSavingParty] = useState<string | null>(null);
 
   useEffect(() => {
     load();
@@ -53,6 +54,19 @@ export default function LRDetail() {
       toast.error(e.response?.data?.detail || "Update failed");
     } finally {
       setUpdating(false);
+    }
+  };
+
+  const saveAsParty = async (role: "consignor" | "consignee") => {
+    setSavingParty(role);
+    try {
+      const res = await api.post(`/lrs/${id}/party`, null, { params: { role } });
+      toast.success(`Saved ${role} as party: ${res.data.name}`);
+      load();
+    } catch (e: any) {
+      toast.error(e.response?.data?.detail || "Could not save party");
+    } finally {
+      setSavingParty(null);
     }
   };
 
@@ -134,7 +148,16 @@ export default function LRDetail() {
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
         <div className="card">
-          <h2 className="text-sm font-semibold text-slate-800 mb-3 flex items-center gap-2"><Phone className="w-4 h-4" /> Consignor</h2>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-semibold text-slate-800 flex items-center gap-2"><Phone className="w-4 h-4" /> Consignor</h2>
+            {lr.consignor_party_id ? (
+              <Link to={`/parties/${lr.consignor_party_id}`} className="text-xs text-accent hover:underline">Saved party</Link>
+            ) : (
+              <button className="text-xs text-accent hover:underline disabled:opacity-50" disabled={savingParty === "consignor"} onClick={() => saveAsParty("consignor")}>
+                {savingParty === "consignor" ? "Saving..." : "Save as party"}
+              </button>
+            )}
+          </div>
           <div className="space-y-2 text-sm">
             <div><span className="text-slate-500">Name:</span> {lr.consignor_name}</div>
             <div><span className="text-slate-500">Address:</span> {lr.consignor_address}</div>
@@ -143,7 +166,16 @@ export default function LRDetail() {
           </div>
         </div>
         <div className="card">
-          <h2 className="text-sm font-semibold text-slate-800 mb-3 flex items-center gap-2"><Phone className="w-4 h-4" /> Consignee</h2>
+          <div className="flex items-center justify-between mb-3">
+            <h2 className="text-sm font-semibold text-slate-800 flex items-center gap-2"><Phone className="w-4 h-4" /> Consignee</h2>
+            {lr.consignee_party_id ? (
+              <Link to={`/parties/${lr.consignee_party_id}`} className="text-xs text-accent hover:underline">Saved party</Link>
+            ) : (
+              <button className="text-xs text-accent hover:underline disabled:opacity-50" disabled={savingParty === "consignee"} onClick={() => saveAsParty("consignee")}>
+                {savingParty === "consignee" ? "Saving..." : "Save as party"}
+              </button>
+            )}
+          </div>
           <div className="space-y-2 text-sm">
             <div><span className="text-slate-500">Name:</span> {lr.consignee_name}</div>
             <div><span className="text-slate-500">Address:</span> {lr.consignee_address}</div>

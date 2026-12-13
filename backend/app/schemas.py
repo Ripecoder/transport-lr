@@ -2,7 +2,8 @@ from typing import Optional, List
 from pydantic import BaseModel, ConfigDict, Field, EmailStr, field_validator
 import datetime as dt
 
-from app.models import VALID_STATUSES, VALID_PAYMENT_TYPES, VALID_GST_PAID_BY
+from app.gstin import validate_gstin
+from app.models import VALID_STATUSES, VALID_PAYMENT_TYPES, VALID_GST_PAID_BY, VALID_PARTY_ROLES
 
 
 def _blank_to_none(value):
@@ -47,6 +48,34 @@ class CompanyOut(CompanyBase):
     updated_at: dt.datetime
 
     model_config = ConfigDict(from_attributes=True)
+
+
+# --- Subscription / trial ---
+class TrialStatusOut(BaseModel):
+    subscription_status: str
+    trial_started_at: Optional[dt.datetime]
+    trial_ends_at: Optional[dt.datetime]
+    trial_lr_limit: int
+    finalized_lr_count: int
+    remaining_lrs: int
+    days_left: int
+    is_blocked: bool
+    blocked_code: Optional[str]
+    blocked_message: Optional[str]
+    whatsapp_url: str
+
+
+class TrialExtensionIn(BaseModel):
+    trial_ends_at: dt.datetime
+    reason: str = Field(..., min_length=1)
+
+    @field_validator("reason")
+    @classmethod
+    def reason_must_not_be_blank(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("A reason is required to extend the trial")
+        return value
 
 
 # --- User ---
@@ -94,10 +123,12 @@ class LorryReceiptBase(BaseModel):
     consignor_address: str
     consignor_phone: Optional[str] = None
     consignor_gstin: Optional[str] = None
+    consignor_party_id: Optional[int] = None
     consignee_name: str
     consignee_address: str
     consignee_phone: Optional[str] = None
     consignee_gstin: Optional[str] = None
+    consignee_party_id: Optional[int] = None
     origin: str
     destination: str
     vehicle_number: Optional[str] = None
@@ -152,10 +183,12 @@ class LorryReceiptUpdate(BaseModel):
     consignor_address: Optional[str] = None
     consignor_phone: Optional[str] = None
     consignor_gstin: Optional[str] = None
+    consignor_party_id: Optional[int] = None
     consignee_name: Optional[str] = None
     consignee_address: Optional[str] = None
     consignee_phone: Optional[str] = None
     consignee_gstin: Optional[str] = None
+    consignee_party_id: Optional[int] = None
     origin: Optional[str] = None
     destination: Optional[str] = None
     vehicle_number: Optional[str] = None
@@ -286,3 +319,139 @@ class DashboardStats(BaseModel):
     in_transit: int
     delivered: int
     awaiting_dispatch: int
+
+
+# --- Parties ---
+class PartyBase(BaseModel):
+    name: str = Field(..., min_length=1, max_length=255)
+    address_line_1: str = Field(..., min_length=1)
+    address_line_2: Optional[str] = None
+    address_line_3: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    pincode: Optional[str] = None
+    phone: Optional[str] = None
+    gstin: Optional[str] = None
+    email: Optional[EmailStr] = None
+    notes: Optional[str] = None
+    role_hint: str = "both"
+    is_active: bool = True
+
+    @field_validator(
+        "address_line_2", "address_line_3", "city", "state", "pincode",
+        "phone", "gstin", "email", "notes", mode="before",
+    )
+    @classmethod
+    def blank_to_none(cls, v):
+        return _blank_to_none(v)
+
+    @field_validator("gstin", mode="before")
+    @classmethod
+    def normalize_and_validate_gstin(cls, v):
+        return validate_gstin(v)
+
+    @field_validator("role_hint")
+    @classmethod
+    def validate_role_hint(cls, v):
+        if v not in VALID_PARTY_ROLES:
+            raise ValueError(f"role_hint must be one of {VALID_PARTY_ROLES}")
+        return v
+
+
+class PartyCreate(PartyBase):
+    pass
+
+
+class PartyUpdate(BaseModel):
+    name: Optional[str] = Field(None, min_length=1, max_length=255)
+    address_line_1: Optional[str] = Field(None, min_length=1)
+    address_line_2: Optional[str] = None
+    address_line_3: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    pincode: Optional[str] = None
+    phone: Optional[str] = None
+    gstin: Optional[str] = None
+    email: Optional[EmailStr] = None
+    notes: Optional[str] = None
+    role_hint: Optional[str] = None
+    is_active: Optional[bool] = None
+
+    @field_validator(
+        "address_line_2", "address_line_3", "city", "state", "pincode",
+        "phone", "gstin", "email", "notes", mode="before",
+    )
+    @classmethod
+    def blank_to_none(cls, v):
+        return _blank_to_none(v)
+
+    @field_validator("gstin", mode="before")
+    @classmethod
+    def normalize_and_validate_gstin(cls, v):
+        return validate_gstin(v)
+
+    @field_validator("role_hint")
+    @classmethod
+    def validate_role_hint(cls, v):
+        if v is not None and v not in VALID_PARTY_ROLES:
+            raise ValueError(f"role_hint must be one of {VALID_PARTY_ROLES}")
+        return v
+
+
+class PartyOut(PartyBase):
+    id: int
+    company_id: int
+    created_by_id: Optional[int] = None
+    created_at: dt.datetime
+    updated_at: dt.datetime
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+class PartySearchItem(BaseModel):
+    id: int
+    name: str
+    gstin: Optional[str] = None
+    phone: Optional[str] = None
+    city: Optional[str] = None
+    state: Optional[str] = None
+    role_hint: str
+    is_active: bool
+
+    model_config = ConfigDict(from_attributes=True)
+
+
+# --- Summary / party numbers ---
+class SummaryOut(BaseModel):
+    period: str
+    from_date: Optional[dt.date] = None
+    to_date: Optional[dt.date] = None
+    start_iso: str
+    end_iso: str
+    date_range_label: str
+    lr_count: int
+    total_freight: float
+    total_packages: int
+    total_weight: float
+    delivered_count: int
+    in_transit_count: int
+    exceptions_count: int
+    status_counts: dict[str, int]
+    payment_mode_counts: dict[str, int]
+    payment_mode_freight: dict[str, float]
+    party_ids: List[int] = []
+
+
+class PartyNumbersOut(BaseModel):
+    party_id: int
+    period: str
+    from_date: Optional[dt.date] = None
+    to_date: Optional[dt.date] = None
+    date_range_label: str
+    as_consignor: int
+    as_consignee: int
+    total: int
+    total_freight: float
+    total_packages: int
+    total_weight: float
+    status_counts: dict[str, int]

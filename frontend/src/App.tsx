@@ -7,6 +7,8 @@ import LRCreate from "@/pages/LRCreate";
 import LRDetail from "@/pages/LRDetail";
 import Settings from "@/pages/Settings";
 import Tracking from "@/pages/Tracking";
+import Parties from "@/pages/Parties";
+import PartyDetail from "@/pages/PartyDetail";
 
 const Protected = ({ element }: { element: React.ReactNode }) => {
   const { user, loading } = useAuth();
@@ -25,6 +27,8 @@ const router = createBrowserRouter([
       { path: "create", element: <LRCreate /> },
       { path: "create/:id", element: <LRCreate /> },
       { path: "lrs/:id", element: <LRDetail /> },
+      { path: "parties", element: <Parties /> },
+      { path: "parties/:id", element: <PartyDetail /> },
       { path: "settings", element: <Settings /> },
     ],
   },

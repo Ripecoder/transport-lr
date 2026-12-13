@@ -1,16 +1,21 @@
-from typing import Optional
+import datetime as dt
+from typing import List, Optional
 
-from fastapi import APIRouter, Depends, HTTPException, status, Request, Response
+from fastapi import APIRouter, Depends, HTTPException, status, Request, Response, Query
 from fastapi.responses import StreamingResponse
+from pydantic import ValidationError
 from sqlalchemy.orm import Session
 
 from app.api import deps
-from app import crud, models
+from app import crud, models, trial
+from app.core.periods import db_utc, resolve_period
 from app.schemas import (
     LorryReceiptCreate,
     LorryReceiptUpdate,
     LorryReceiptOut,
     LorryReceiptListItem,
+    PartyCreate,
+    PartyOut,
     StatusUpdate,
     StatusHistoryOut,
 )
@@ -38,13 +43,23 @@ def create_lr(
     company = db.query(models.Company).filter(models.Company.id == current_user.company_id).first()
     if not company:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Company not configured")
+    trial.require_lr_action_allowed(db, company)
     try:
         lr = crud.create_lr(db, lr_in, company, current_user, finalize=False)
     except Exception as e:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(e))
     from app.crud import add_audit_log
 
-    add_audit_log(db, "create_lr_draft", "lorry_receipt", str(lr.id), lr.lr_number, current_user, request.client.host if request.client else None)
+    add_audit_log(
+        db,
+        "create_lr_draft",
+        "lorry_receipt",
+        str(lr.id),
+        lr.lr_number,
+        current_user,
+        request.client.host if request.client else None,
+        after_values=crud.audit_snapshot(lr, list(lr_in.model_dump().keys())),
+    )
     db.commit()
     return lr
 
@@ -54,12 +69,48 @@ def create_lr(
 def list_lrs(
     search: Optional[str] = None,
     status: Optional[str] = None,
+    period: Optional[str] = None,
+    from_: Optional[dt.date] = Query(None, alias="from"),
+    to_: Optional[dt.date] = Query(None, alias="to"),
+    party_ids: Optional[str] = None,
     skip: int = 0,
     limit: int = 50,
     db: Session = Depends(deps.get_db),
     current_user: models.User = Depends(deps.get_current_user),
 ):
-    items, total = crud.list_lrs(db, search=search, status=status, skip=skip, limit=limit, company_id=current_user.company_id)
+    created_from = created_to = None
+    if period:
+        try:
+            period_range = resolve_period(period, from_, to_)
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+        created_from = db_utc(period_range.start_utc, db)
+        created_to = db_utc(period_range.end_utc, db)
+
+    ids: Optional[List[int]] = None
+    if party_ids:
+        ids = []
+        for chunk in party_ids.split(","):
+            chunk = chunk.strip()
+            if not chunk:
+                continue
+            try:
+                ids.append(int(chunk))
+            except ValueError:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=f"Invalid party id '{chunk}'")
+        ids = ids or None
+
+    items, total = crud.list_lrs(
+        db,
+        search=search,
+        status=status,
+        skip=skip,
+        limit=limit,
+        company_id=current_user.company_id,
+        party_ids=ids,
+        created_from=created_from,
+        created_to=created_to,
+    )
     return {
         "items": [LorryReceiptListItem.model_validate(i) for i in items],
         "total": total,
@@ -80,6 +131,63 @@ def get_lr(
     return lr
 
 
+@router.post("/{lr_id}/party", response_model=PartyOut)
+def save_lr_party_as_master(
+    lr_id: int,
+    request: Request,
+    role: str = Query(..., pattern="^(consignor|consignee)$"),
+    db: Session = Depends(deps.get_db),
+    current_user: models.User = Depends(deps.get_current_user),
+):
+    """Save an LR's consignor/consignee snapshot to the party master and link it."""
+    lr = crud.get_lr(db, lr_id, company_id=current_user.company_id)
+    if not lr:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="LR not found")
+    if getattr(lr, f"{role}_party_id") is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=f"This LR already has a saved {role} party.",
+        )
+
+    try:
+        party_in = PartyCreate(
+            name=getattr(lr, f"{role}_name"),
+            address_line_1=getattr(lr, f"{role}_address"),
+            phone=getattr(lr, f"{role}_phone"),
+            gstin=getattr(lr, f"{role}_gstin"),
+            role_hint=role,
+        )
+    except ValidationError as exc:
+        message = exc.errors()[0].get("msg", "Invalid party details") if exc.errors() else "Invalid party details"
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=message)
+
+    existing = crud.get_party_by_gstin(db, current_user.company_id, party_in.gstin)
+    if existing:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=(
+                f"GSTIN {party_in.gstin} already belongs to existing party "
+                f"'{existing.name}' (id {existing.id})."
+            ),
+        )
+
+    party = crud.create_party(db, party_in, current_user.company_id, current_user)
+    setattr(lr, f"{role}_party_id", party.id)
+    db.add(lr)
+    db.commit()
+    crud.add_audit_log(
+        db,
+        "save_lr_party",
+        "party",
+        str(party.id),
+        f"{lr.lr_number} {role}: {party.name}",
+        current_user,
+        request.client.host if request.client and request.client else None,
+    )
+    db.commit()
+    return party
+
+
 @router.put("/{lr_id}", response_model=LorryReceiptOut)
 def update_lr(
     lr_id: int,
@@ -93,10 +201,22 @@ def update_lr(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="LR not found")
     if not lr.is_draft:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot edit a finalized LR")
+    changed_fields = list(lr_in.model_dump(exclude_unset=True).keys())
+    before = crud.audit_snapshot(lr, changed_fields)
     lr = crud.update_lr(db, lr, lr_in)
     from app.crud import add_audit_log
 
-    add_audit_log(db, "update_lr", "lorry_receipt", str(lr.id), lr.lr_number, current_user, request.client.host if request.client else None)
+    add_audit_log(
+        db,
+        "update_lr",
+        "lorry_receipt",
+        str(lr.id),
+        lr.lr_number,
+        current_user,
+        request.client.host if request.client else None,
+        before_values=before,
+        after_values=crud.audit_snapshot(lr, changed_fields),
+    )
     db.commit()
     return lr
 
@@ -113,10 +233,25 @@ def delete_lr(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="LR not found")
     if not lr.is_draft:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Cannot delete a finalized LR")
+    audit_fields = [
+        column.name
+        for column in models.LorryReceipt.__table__.columns
+        if column.name != "tracking_token"
+    ]
+    before = crud.audit_snapshot(lr, audit_fields)
     crud.delete_lr(db, lr)
     from app.crud import add_audit_log
 
-    add_audit_log(db, "delete_lr", "lorry_receipt", str(lr.id), lr.lr_number, current_user, request.client.host if request.client else None)
+    add_audit_log(
+        db,
+        "delete_lr",
+        "lorry_receipt",
+        str(lr.id),
+        lr.lr_number,
+        current_user,
+        request.client.host if request.client else None,
+        before_values=before,
+    )
     db.commit()
     return Response(status_code=status.HTTP_204_NO_CONTENT)
 
@@ -131,10 +266,26 @@ def finalize_lr(
     lr = crud.get_lr(db, lr_id, company_id=current_user.company_id)
     if not lr:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="LR not found")
+    company = db.query(models.Company).filter(models.Company.id == current_user.company_id).first()
+    if not company:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Company not configured")
+    trial.require_lr_action_allowed(db, company)
+    snap_fields = ["is_draft", "status", "finalized_at"]
+    before = crud.audit_snapshot(lr, snap_fields)
     lr = crud.finalize_lr(db, lr, current_user)
     from app.crud import add_audit_log
 
-    add_audit_log(db, "finalize_lr", "lorry_receipt", str(lr.id), lr.lr_number, current_user, request.client.host if request.client else None)
+    add_audit_log(
+        db,
+        "finalize_lr",
+        "lorry_receipt",
+        str(lr.id),
+        lr.lr_number,
+        current_user,
+        request.client.host if request.client else None,
+        before_values=before,
+        after_values=crud.audit_snapshot(lr, snap_fields),
+    )
     db.commit()
     return lr
 
@@ -167,6 +318,8 @@ def update_lr_status(
         f"{lr.lr_number}: {previous_status} -> {status_in.new_status}",
         current_user,
         request.client.host if request.client else None,
+        before_values={"status": previous_status},
+        after_values={"status": lr.status},
     )
     db.commit()
     return {"lr_id": lr.id, "lr_number": lr.lr_number, "status": lr.status, "history_id": history.id}

@@ -11,8 +11,10 @@ from app.crud import (
     create_user,
     get_company,
     add_audit_log,
+    audit_snapshot,
 )
 from app.auth import create_access_token, get_password_hash
+from app import models, trial
 from app.models import User
 from app.schemas import UserCreate, UserOut, UserLogin
 
@@ -37,9 +39,27 @@ def login(response: Response, login: UserLogin, request: Request, db: Session = 
     user = authenticate_user(db, login.email, login.password)
     if not user:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid email or password")
+    trial_started = trial.start_trial_on_login(db, user.company_id)
     token = create_access_token({"sub": str(user.id), "email": user.email, "role": user.role})
     _set_auth_cookie(response, token)
-    add_audit_log(db, "login", "user", str(user.id), None, user, request.client.host if request.client else None)
+    ip_address = request.client.host if request.client else None
+    add_audit_log(db, "login", "user", str(user.id), None, user, ip_address)
+    if trial_started:
+        db.expire_all()
+        company = db.query(models.Company).filter(models.Company.id == user.company_id).first()
+        if company:
+            add_audit_log(
+                db,
+                "start_trial",
+                "company",
+                str(company.id),
+                None,
+                user,
+                ip_address,
+                after_values=audit_snapshot(
+                    company, ["subscription_status", "trial_started_at", "trial_ends_at"]
+                ),
+            )
     db.commit()
     return {"user": UserOut.model_validate(user), "message": "Logged in"}
 
